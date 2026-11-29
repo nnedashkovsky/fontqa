@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.11.1 — 2026-11-30
+
+- Coverage: **Hong Kong: HKSCS (current, 5 033)** from the official CCLI list (Digital Policy Office, data.gov.hk; it contains 㗩 U+35E9, which RT's P-02 flagged) and **Big5 as browsers read it (WHATWG)** from the Encoding Standard's index. Only code points are stored. `scripts/add_cjk_charsets.py <folder>` rebuilds them from `HKSCS2016.json` and `index-big5.txt`.
+
 ## 0.11.0 — 2026-11-30
 
 From RT's inspection of Volvo Centum TC (see CHECKER/PLAN-BLOCKS-2-5.md, block 9).

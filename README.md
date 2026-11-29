@@ -93,7 +93,7 @@ Compare two runs (or the browser against the terminal):
 
 ## Own character sets
 
-A character set the studio or a client requires can be given in the page (Setup → Own character set) or on the command line: `./check.sh inspect <folder> --charset "House Latin.txt"` (repeat for several). Write it as characters, `U+0041 U+0410-044F` codes and ranges (the `U+` or `0x` is required), glyph names (`uni20AC`, `u1F600`, Adobe Glyph List names) or a FontLab `.nam` file; every form gives the same set, and a mistake stops the run. The check `charset.required` lists what each style lacks, and the set is listed first in the Coverage section. The East Asian code pages (Big5, Big5-HKSCS 2004, GBK, Shift JIS, KS X 1001) are in the list of sets and appear only for a font that has a share of them.
+A character set the studio or a client requires can be given in the page (Setup → Own character set) or on the command line: `./check.sh inspect <folder> --charset "House Latin.txt"` (repeat for several). Write it as characters, `U+0041 U+0410-044F` codes and ranges (the `U+` or `0x` is required), glyph names (`uni20AC`, `u1F600`, Adobe Glyph List names) or a FontLab `.nam` file; every form gives the same set, and a mistake stops the run. The check `charset.required` lists what each style lacks, and the set is listed first in the Coverage section. The East Asian code pages (Big5 as Windows and as browsers read it, HKSCS 2004 and the current HKSCS, GBK, Shift JIS, KS X 1001) are in the list of sets and appear only for a font that has a share of them.
 
 ## Install check
 

@@ -3,7 +3,7 @@
 
     git clone --depth 1 --filter=blob:none --sparse https://github.com/googlefonts/glyphsets.git gfsets
     (cd gfsets && git sparse-checkout set --skip-checks data/results/nam LICENSE)
-    python scripts/build_charsets.py gfsets
+    python scripts/build_charsets.py gfsets [folder with HKSCS2016.json and index-big5.txt]
 
 Taken from:
   ASCII, ISO 8859-1, Windows 1250–1258   Python's codecs: the printable characters of the code page
@@ -106,7 +106,7 @@ def main(gfsets):
         shutil.copy(lic, os.path.join(HERE, "..", "core", "data", "LICENSE-GLYPHSETS.txt"))
     print(f"{len(sets)} sets, {os.path.getsize(TARGET) / 1024:.0f} KB → {TARGET}")
     import add_cjk_charsets  # the East Asian sets come from Python's codecs and are rewritten on every build
-    add_cjk_charsets.main()
+    add_cjk_charsets.main(sys.argv[2] if len(sys.argv) > 2 else None)
 
 
 if __name__ == "__main__":
