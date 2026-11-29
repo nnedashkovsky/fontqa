@@ -259,3 +259,94 @@ def _near_equal(group):
         yield Hit(key="widths off by 1–2 units", files=sorted(odd_files), measured=f"{len(glyphs)} glyphs",
                   expected="the common width", glyphs=glyphs,
                   summary=f"{len(glyphs)} glyphs are 1–2 units off the width they have in the other styles")
+
+
+def _twin_of(cp):
+    """The character this one canonically decomposes to, when that is a single character (Ohm -> Omega, the
+    compatibility ideographs -> the unified ones). Unicode normalizes the first to the second."""
+    d = unicodedata.decomposition(chr(cp))
+    if d and not d.startswith("<") and " " not in d:
+        return int(d, 16)
+    return None
+
+
+def _drawing(v, name):
+    from fontTools.pens.recordingPen import DecomposingRecordingPen
+    pen = DecomposingRecordingPen(v.glyph_set)
+    v.glyph_set[name].draw(pen)
+    return pen.value
+
+
+def _same_drawing(a, b, tol=1.0):
+    if len(a) != len(b):
+        return False
+    for (op1, pts1), (op2, pts2) in zip(a, b):
+        if op1 != op2 or len(pts1) != len(pts2):
+            return False
+        for p, q in zip(pts1, pts2):
+            if p is None or q is None:
+                if p is not q:
+                    return False
+            elif abs(p[0] - q[0]) > tol or abs(p[1] - q[1]) > tol:
+                return False
+    return True
+
+
+@check(id="glyphs.canonical_twins", category="C", scope="file", applies=sfnt,
+       title="Characters that normalize to another look like it",
+       classification="Glyphs / Compatibility characters / Canonical equivalents",
+       what="Ohm sign, Angstrom sign, Kelvin sign, compatibility ideographs and the like are drawn like the character they normalize to",
+       basis="Unicode normalization replaces such a character by its equivalent, so text that went through it shows the "
+             "equivalent's glyph; a different drawing is seen only in text that was not normalized (usually intended).",
+       fix="Give the twin the same outline and width as its equivalent (in Glyphs: make it a component of it), or keep the difference on purpose.",
+       severity="low", action="confirm")
+def canonical_twins(v):
+    cmap, width = v.cmap, v.widths
+    differ = []
+    for cp in sorted(cmap):
+        twin = _twin_of(cp)
+        if twin is None or twin not in cmap or is_blank_codepoint(cp):
+            continue
+        a, b = cmap[cp], cmap[twin]
+        if a == b:
+            continue
+        reasons = []
+        if width.get(a) != width.get(b):
+            reasons.append(f"width {width.get(a)} against {width.get(b)}")
+        if not _same_drawing(_drawing(v, a), _drawing(v, b)):
+            reasons.append("another outline")
+        if reasons:
+            differ.append(f"{glyph_label(v, a)} against {glyph_label(v, b)}: {', '.join(reasons)}")
+    if differ:
+        yield Hit(key="twins differ from their equivalent", measured=f"{len(differ)} characters", expected="the same drawing",
+                  glyphs=differ, summary=f"{len(differ)} characters are drawn differently from the character they normalize to")
+
+
+def _by_block(cps):
+    """'Latin Extended-A 3, Latin-1 Supplement 1': the missing characters by Unicode block, largest first."""
+    from collections import Counter as C
+    from fontTools import unicodedata as ucd
+    counts = C(ucd.block(chr(cp)) for cp in cps)
+    return ", ".join(f"{b} {n}" for b, n in counts.most_common(6))
+
+
+@check(id="charset.required", category="C", scope="package", requires=("charsets",),
+       title="The project's own character sets are complete",
+       classification="Character set / Required sets / Missing characters",
+       what="every character of each character set the project requires is in the font",
+       basis="A character set the studio or a client asked for is part of the specification of the font.",
+       fix="Draw the missing characters (the report lists them; Glyphs: Add Glyphs takes the glyph names it gives).", severity="medium")
+def required(views, ctx=None):
+    own = (ctx or {}).get("charsets") or {}
+    for name, cps in own.items():
+        groups = {}
+        for v in views:
+            if v.ok and v.is_sfnt:
+                gone = tuple(sorted(cps - set(v.cmap)))
+                if gone:
+                    groups.setdefault(gone, []).append(v)
+        for gone, vs in sorted(groups.items(), key=lambda kv: kv[1][0].rel):
+            shown = [cp_label(cp) for cp in gone[:200]]
+            yield Hit(key=f"{name}: {len(gone)} of {len(cps)} missing", measured=f"{len(gone)} of {len(cps)} characters missing",
+                      expected="every character of the set", glyphs=shown, files=[v.rel for v in vs],
+                      summary=f"{len(gone)} character{'s' if len(gone) != 1 else ''} of “{name}” missing ({_by_block(gone)})")

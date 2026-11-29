@@ -66,6 +66,7 @@ class Check:
     profiles: tuple = ("release",)
     requires: tuple = ()             # context inputs without which the check is "not performed"
     raw: bool = False                # reads the file's bytes only, so it also runs on a file the font library cannot open
+    confirm: Optional[Callable] = None  # list of FontViews that passed -> one line of what was measured (facts only)
 
     def applicable(self, view):
         return (view.ok or self.raw) and (self.applies is None or self.applies(view))
@@ -79,11 +80,11 @@ class Check:
 # Everything else is file-level and runs at the engineer level only.
 DESIGNER = frozenset({
     # character set and family
-    "charset.family_same", "charset.store_minimum", "charset.languages_almost", "glyphs.empty_mapped", "glyphs.notdef",
+    "charset.family_same", "charset.store_minimum", "charset.required", "charset.languages_almost", "glyphs.empty_mapped", "glyphs.notdef",
     # outlines
-    "outline.extrema", "outline.zero_length", "outline.fractional",
+    "outline.extrema", "outline.zero_length", "outline.fractional", "outline.direction", "outline.overlap_leftovers",
     # metrics
-    "glyphs.spaces", "glyphs.tabular", "glyphs.mark_widths", "widths.near_equal",
+    "glyphs.spaces", "glyphs.tabular", "glyphs.mark_widths", "glyphs.canonical_twins", "widths.near_equal",
     "metrics.x_cap_height", "metrics.win_clipping", "metrics.family_vertical",
     # kerning and OpenType features
     "layout.kern_shadowed", "layout.unreachable", "layout.aalt", "layout.marks",

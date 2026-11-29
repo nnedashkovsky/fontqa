@@ -229,7 +229,7 @@ def unique(views, ctx=None):
 
 # ------------------------------------------------------------------ F
 
-@check(id="names.required", category="F", scope="file", applies=installable,
+@check(id="names.required", confirm=lambda vs: f"IDs 1–6 in all {len(vs)} fonts", category="F", scope="file", applies=installable,
        title="Required name records are present",
        classification="Names / Records / Required IDs",
        what="IDs 1, 2, 3, 4, 5, 6 exist for Windows English",
@@ -242,7 +242,7 @@ def required(v):
                   expected="IDs 1–6 present", summary="missing name IDs " + ", ".join(missing))
 
 
-@check(id="names.postscript", category="F", scope="file", applies=installable,
+@check(id="names.postscript", confirm=lambda vs: f"{len(vs)} PostScript names, the longest {max(len(v.names.get('6') or '') for v in vs)} characters", category="F", scope="file", applies=installable,
        title="PostScript name is valid",
        classification="Names / PostScript name / Characters and length",
        what="ID 6 is at most 63 printable ASCII characters without spaces or []{}<>()/%",
@@ -288,7 +288,7 @@ def full_name_verdict(names):
     return "confirm", expected
 
 
-@check(id="names.full_name_matches", category="F", scope="file", applies=installable,
+@check(id="names.full_name_matches", confirm=lambda vs: f"ID 4 matches the family and style names in {len(vs)} fonts", category="F", scope="file", applies=installable,
        title="Full name is the family and style names put together",
        classification="Names / Full name / Family and style",
        what="ID 4 equals ID 16 + ID 17, or ID 1 + ID 2 when there are no typographic names; 'Regular' may be left out",

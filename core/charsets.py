@@ -66,10 +66,17 @@ def coverage(cmap, extra=None):
     """{name: {"have": n, "total": n, "missing": [code points]}} for every set, in file order.
 
     `extra` maps more names to code point sets (a project's own); they get script "" and group "Yours".
+    An optional set (East Asian code pages) of which the font has under 2 % is not a set for this font:
+    its missing list is left empty instead of listing thousands of characters nobody asked for.
     """
     cmap = frozenset(cmap)
+    meta = database()["meta"]
     out = {}
     for name, cps in {**sets(), **(extra or {})}.items():
+        have = len(cps & cmap)
+        if meta.get(name, {}).get("optional") and have < 0.02 * len(cps):
+            out[name] = {"have": have, "total": len(cps), "missing": []}
+            continue
         gone = sorted(cps - cmap)
         out[name] = {"have": len(cps) - len(gone), "total": len(cps), "missing": gone}
     return out

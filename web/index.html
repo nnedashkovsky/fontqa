@@ -123,6 +123,9 @@ table.diff td{border-top:1px solid var(--line);padding:3px 4px;vertical-align:to
 .theme{border:1px solid var(--line-2);background:transparent;border-radius:var(--r);padding:3px 8px;font-family:var(--mono);font-size:11px;color:var(--muted)}
 .insp{margin-top:14px}
 #setup{margin-top:0}
+.own{display:grid;gap:8px;margin-top:8px}.own textarea,.own input[type=text]{width:100%;font:inherit;font-size:13px;padding:6px 8px;border:1px solid var(--line);border-radius:6px;background:var(--panel,transparent);color:inherit}
+.own-btns{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.own-about{font-size:12.5px;margin:8px 0 0}
+.own-item{display:flex;gap:10px;align-items:center;font-size:13px}.own-item button{font:inherit;font-size:12px;border:1px solid var(--line);background:transparent;color:inherit;border-radius:4px;padding:1px 8px;cursor:pointer}
 .preset{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:14px;font-size:12.5px}
 .preset label{font-family:var(--mono);font-size:11px;color:var(--muted)}
 .preset select{width:auto;min-width:230px;font-size:12px;padding:5px 8px}
@@ -205,6 +208,17 @@ details.dev[open]>summary{border-bottom:1px solid var(--line)}
       <span id="preset-about" class="muted"></span>
     </div>
     <details id="pick-checks"><summary>Pick individual checks</summary><div id="check-list"></div></details>
+    <details id="own-sets"><summary>Own character set <span id="own-count" class="muted"></span></summary>
+      <p class="muted own-about">Characters the font must have. Paste characters, <code>U+0041 U+0410-044F</code> codes, glyph names (<code>uni20AC Euro</code>) or load a <code>.txt</code> / <code>.nam</code> file. The set is kept in this browser only.</p>
+      <div class="own">
+        <input id="own-name" type="text" placeholder="Name, e.g. House Latin">
+        <textarea id="own-text" rows="3" spellcheck="false" placeholder="ABC ÀÉ€ … or U+0100-017F … or Aacute Euro …"></textarea>
+        <div class="own-btns"><button class="btn" id="own-add">Add set</button><button class="btn" id="own-file">Load a file…</button>
+          <span id="own-msg" class="muted"></span></div>
+        <input type="file" id="own-in" accept=".txt,.nam,.csv" hidden>
+        <div id="own-list"></div>
+      </div>
+    </details>
   </div>
   <div class="drop" id="drop">
     <b>Drop fonts or folders here</b>
@@ -306,6 +320,7 @@ const state = {
   busy: false,         // an inspection is running (the button and the automatic run share it)
   levelChosen: false,  // the visitor has picked a level before: only then is the run automatic
   report: null,
+  charsets: [],        // the visitor's own character sets: [{name, text, filename, count}]
 };
 
 /* ---------- theme ---------- */
@@ -348,6 +363,7 @@ worker.onmessage = (e) => {
     engine(state.readyLine, false, true);
     setupLevels(m.env.levels);
     markReady();
+    restoreCharsets();
     return;
   }
   const p = pending.get(m.id);
@@ -636,6 +652,7 @@ async function runInspection(opts = {}) {
       level,
       preset,
       only,
+      charsets: state.charsets.map(({ name, text, filename }) => ({ name, text, filename })),
     });
     progress(0, 0);
     state.results.issues = out.issues;
@@ -978,6 +995,57 @@ function dropZone(el, onItems, input) {
     input.onchange = () => { onItems(fromInput(input)); input.value = ""; };
   }
 }
+/* ---------- own character sets (kept in this browser only) ---------- */
+function saveCharsets() {
+  try { localStorage.setItem("fontqa:charsets", JSON.stringify(state.charsets.map(({ name, text, filename }) => ({ name, text, filename })))); } catch (e) { /* storage may be blocked */ }
+}
+function renderCharsets() {
+  $("#own-count").textContent = state.charsets.length ? `· ${state.charsets.length} set${state.charsets.length > 1 ? "s" : ""}` : "";
+  $("#own-list").innerHTML = state.charsets.map((c, i) =>
+    `<div class="own-item"><b>${esc(c.name)}</b><span class="muted">${c.count} characters</span><button data-rm="${i}">Remove</button></div>`).join("");
+}
+async function addCharset(name, text, filename) {
+  const msg = $("#own-msg");
+  if (!text.trim()) { msg.textContent = "nothing to add"; return false; }
+  try {
+    const { count } = await call("charset", { text, filename });
+    if (!count) { msg.textContent = "the set is empty"; return false; }
+    const label = name.trim() || "My character set";
+    state.charsets = state.charsets.filter((c) => c.name !== label).concat([{ name: label, text, filename: filename || null, count }]);
+    saveCharsets();
+    renderCharsets();
+    msg.textContent = `${label}: ${count} characters`;
+    return true;
+  } catch (err) {
+    msg.innerHTML = `<span style="color:var(--warn)">${esc(String(err.message).split("\n").filter(Boolean).slice(-1)[0].replace(/^.*CharsetError: /, ""))}</span>`;
+    return false;
+  }
+}
+$("#own-add").onclick = async () => {
+  if (await addCharset($("#own-name").value, $("#own-text").value, null)) { $("#own-text").value = ""; $("#own-name").value = ""; }
+};
+$("#own-file").onclick = () => $("#own-in").click();
+$("#own-in").onchange = async () => {
+  const f = $("#own-in").files[0];
+  if (f) await addCharset($("#own-name").value || f.name.replace(/\.[^.]+$/, ""), await f.text(), f.name);
+  $("#own-in").value = "";
+};
+$("#own-list").onclick = (e) => {
+  const b = e.target.closest("[data-rm]");
+  if (!b) return;
+  state.charsets.splice(Number(b.dataset.rm), 1);
+  saveCharsets();
+  renderCharsets();
+};
+async function restoreCharsets() {
+  let saved = [];
+  try { saved = JSON.parse(localStorage.getItem("fontqa:charsets") || "[]"); } catch (e) { /* none */ }
+  for (const c of saved) {
+    try { const { count } = await call("charset", { text: c.text, filename: c.filename }); state.charsets.push({ ...c, count }); } catch (e) { /* a stale set is dropped */ }
+  }
+  renderCharsets();
+}
+
 async function takeFontJson(items) {
   const fj = items.find((i) => /(^|\/)font\.json$/i.test(i.path));
   if (!fj) return false;

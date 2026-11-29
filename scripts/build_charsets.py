@@ -19,6 +19,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, ".."))
+sys.path.insert(0, HERE)
 
 from core import charsets as cs  # noqa: E402
 
@@ -104,6 +105,8 @@ def main(gfsets):
         import shutil
         shutil.copy(lic, os.path.join(HERE, "..", "core", "data", "LICENSE-GLYPHSETS.txt"))
     print(f"{len(sets)} sets, {os.path.getsize(TARGET) / 1024:.0f} KB → {TARGET}")
+    import add_cjk_charsets  # the East Asian sets come from Python's codecs and are rewritten on every build
+    add_cjk_charsets.main()
 
 
 if __name__ == "__main__":

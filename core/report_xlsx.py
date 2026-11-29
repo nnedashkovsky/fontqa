@@ -102,13 +102,13 @@ def render(r):
                      i["severity"].title(), i["judgment"], i["expected"],
                      i["measured"] + (f"\n{by_file}" if by_file else ""), i["basis"], len(i["files"]),
                      i["files_summary"], "\n".join(i["files"]), ", ".join(i["glyphs"][:150]) + (" …" if i["glyph_count"] > 150 else ""),
-                     i["fix"], ", ".join(i["symptoms"]), i["status"], i["comment"], i["first_seen"], i["last_seen"], i["key"]])
+                     i["fix"], ", ".join(i["symptoms"]), i["status"], i["comment"], i["first_seen"], i["last_seen"], i["key"], i["tracker"]])
     ws = _sheet(wb, "Issues", ["No.", "Cat.", "Classification", "Issue (summary)", "Action", "Severity", "Judgment",
                                "Expected", "Measured", "Basis for comparison", "Files", "Files (summary)", "Applicable files",
                                "Glyphs / code points", "Suggested fix direction", "Symptoms", "Status", "Comment",
-                               "First seen", "Last seen", "Key"],
-                rows, (7, 5, 34, 46, 9, 9, 8, 26, 34, 46, 6, 24, 46, 46, 46, 10, 12, 30, 11, 11, 30),
-                wrap=(3, 4, 8, 9, 10, 12, 13, 14, 15), freeze="E2")
+                               "First seen", "Last seen", "Key", "Text for a tracker"],
+                rows, (7, 5, 34, 46, 9, 9, 8, 26, 34, 46, 6, 24, 46, 46, 46, 10, 12, 30, 11, 11, 30, 70),
+                wrap=(3, 4, 8, 9, 10, 12, 13, 14, 15, 22), freeze="E2")
     for row in ws.iter_rows(min_row=2):
         action = next(k for k, v in ACTION_LABEL.items() if v == row[4].value)
         row[4].fill = FILL[action]
@@ -121,11 +121,16 @@ def render(r):
            [[x["id"], x["environment"], x["symptom"], x["parent"], x["status"], x["screenshot"]] for x in r["symptoms"]],
            (7, 30, 70, 12, 12, 30), wrap=(3,))
 
+    # ---- Known behaviour and what was not verified
+    ws = _sheet(wb, "Not covered", ["Kind", "No.", "Where / what", "Text"],
+                [["Known behaviour (not a font fault)", x["id"], f"{x['title']} — {x['environment']}", x["text"]] for x in r.get("external", [])]
+                + [["Not verified", "", "", x] for x in r.get("not_verified", [])], (30, 7, 50, 90), wrap=(3, 4))
+
     # ---- Confirmed OK
-    _sheet(wb, "Confirmed OK", ["Cat.", "Check", "What was verified", "Basis", "Passed", "Flagged", "N/A", "Errors"],
+    _sheet(wb, "Confirmed OK", ["Cat.", "Check", "What was verified", "Basis", "Passed", "Flagged", "N/A", "Errors", "Measured"],
            [[c["category"], c["title"], c["what"], c["basis"], c["files_passed"], c["files_flagged"], c["files_na"],
-             c["files_error"]] for c in r["checks"]],
-           (5, 40, 60, 60, 8, 8, 8, 8), wrap=(2, 3, 4))
+             c["files_error"], c.get("measured") or ""] for c in r["checks"]],
+           (5, 40, 60, 60, 8, 8, 8, 8, 60), wrap=(2, 3, 4, 9))
 
     # ---- Fonts
     fields = r["fonts"]["fields"]

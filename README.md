@@ -1,6 +1,6 @@
 # Font QA
 
-Inspection of built fonts in the browser. Drop fonts or a whole delivery folder on the page: it lists what you got, runs 65 checks and writes a report in HTML, xlsx and JSON.
+Inspection of built fonts in the browser. Drop fonts or a whole delivery folder on the page: it lists what you got, runs 69 checks and writes a report in HTML, xlsx and JSON.
 
 **Fonts never leave your machine.** The checks are Python (fontTools) running inside the browser through Pyodide; nothing is uploaded.
 
@@ -27,8 +27,8 @@ A dropped folder keeps its structure, so App / Desktop / Web lines of the same f
 
 Choose a level before the run:
 
-- **Designer** — what concerns the drawing: character set and languages, outlines, metrics and kerning, OpenType features, family tests (21 checks).
-- **Engineer** — everything, including what concerns the file: font tables and names, validators (OTS, Font Bakery), lineages, variable-font tables, release readiness and the menu simulation (all 65 checks). The report also shows how each check measures.
+- **Designer** — what concerns the drawing: character set and languages, outlines, metrics and kerning, OpenType features, family tests (25 checks).
+- **Engineer** — everything, including what concerns the file: font tables and names, validators (OTS, Font Bakery), lineages, variable-font tables, release readiness and the menu simulation (all 69 checks). The report also shows how each check measures.
 
 In the terminal: `./check.sh inspect … --level designer` (the default is `engineer`). The Rules page switches between the two levels.
 
@@ -90,6 +90,10 @@ Compare two runs (or the browser against the terminal):
 ```bash
 ./check.sh compare old/issues.json new/issues.json
 ```
+
+## Own character sets
+
+A character set the studio or a client requires can be given in the page (Setup → Own character set) or on the command line: `./check.sh inspect <folder> --charset "House Latin.txt"` (repeat for several). Write it as characters, `U+0041 U+0410-044F` codes and ranges (the `U+` or `0x` is required), glyph names (`uni20AC`, `u1F600`, Adobe Glyph List names) or a FontLab `.nam` file; every form gives the same set, and a mistake stops the run. The check `charset.required` lists what each style lacks, and the set is listed first in the Coverage section. The East Asian code pages (Big5, Big5-HKSCS 2004, GBK, Shift JIS, KS X 1001) are in the list of sets and appear only for a font that has a share of them.
 
 ## Install check
 

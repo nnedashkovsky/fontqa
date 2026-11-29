@@ -5,7 +5,7 @@
     python3 -m core fontbakery <files…> [--profile universal] -o fb.json
     python3 -m core hyperglot  <files…> [--marks] -o hg.json
     python3 -m core compare a.json b.json
-    python3 -m core inspect <folder or files…> --out DIR [--fontbakery] [--font-json design/font.json]
+    python3 -m core inspect <folder or files…> --out DIR [--fontbakery] [--font-json design/font.json] [--charset FILE …]
 
 Run from the repository root (the wrapper `check.sh` does that).
 """
@@ -105,6 +105,8 @@ def main(argv=None):
                    help="designer: the drawing checks; engineer: everything (default)")
     p.add_argument("--fontbakery", action="store_true", help="also run Font Bakery (universal)")
     p.add_argument("--font-json", help="design/font.json of the project, to check promo facts")
+    p.add_argument("--charset", action="append", default=[], metavar="FILE",
+                   help="a character set the font must have: text, U+ codes and ranges, glyph names or a FontLab .nam file; repeat for several")
     p.add_argument("--no-ots", action="store_true")
     p.add_argument("--json-only", action="store_true")
     p.add_argument("--ref", action="append", default=[], help="your own reference font (repeatable)")
@@ -130,8 +132,17 @@ def main(argv=None):
             with open(args.font_json, encoding="utf-8") as fh:
                 fj = json.load(fh)
         only = [c.strip() for c in args.checks.split(",")] if args.checks else None
+        own_sets = {}
+        for path in args.charset:
+            from .charset_input import CharsetError, name_of, parse
+            with open(path, encoding="utf-8") as fh:
+                try:
+                    own_sets[name_of(path)] = parse(fh.read(), path)
+                except CharsetError as err:
+                    print(f"{path}: {err}", file=sys.stderr)
+                    return 2
         result = run(paths, profile=args.profile, ots=ots_map, fontbakery=fb, font_json=fj, progress=tick, only=only, level=args.level,
-                     preset=args.preset)
+                     preset=args.preset, charsets=own_sets)
         print(file=sys.stderr)
         if args.json_only:
             os.makedirs(args.out, exist_ok=True)

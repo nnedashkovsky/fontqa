@@ -116,21 +116,31 @@ def render(r, extra="", attachments=()):
         if not b["checks"]:
             continue
         passed = b.get("passed", b.get("confirmed", []))
+        detail = b.get("passed_detail")
+        passed_html = ("<br>".join(f"{e(x['title'])}" + (f" <span class='meas'>— {e(x['measured'])}</span>" if x.get("measured") else "")
+                                   for x in detail) if detail else e("; ".join(passed)))
         flagged = "<br>".join(
             f"<span class='fl {e(x['action'])}'>{e(x['title'])}</span> "
             + " ".join(f"<a href='#{e(i)}'>{e(i)}</a>" for i in x["issues"]) for x in b.get("flagged", []))
         rows.append(f"""<tr><td><b>{e(cat)}</b> {e(name)}</td><td class="n fix">{b['fix'] or ''}</td><td class="n confirm">{b['confirm'] or ''}</td>
 <td class="n">{b['ok'] or ''}</td><td class="n">{b['symptoms'] or ''}</td><td class="n muted">{b['checks']}</td>
 <td class="flag-list">{flagged or '<span class="muted">—</span>'}</td>
-<td class="ok-list">{e('; '.join(passed)) if passed else '<span class="muted">—</span>'}</td></tr>""")
+<td class="ok-list">{passed_html or '<span class="muted">—</span>'}</td></tr>""")
     skipped = ""
     if s["not_performed"]:
         skipped += f"<p class='muted'><b>Not performed</b> (input not given): {e('; '.join(s['not_performed']))}.</p>"
     if s.get("not_applicable"):
         skipped += f"<p class='muted'><b>Not applicable</b> to these files: {e('; '.join(s['not_applicable']))}.</p>"
+    extra = ""
+    if r.get("external"):
+        extra += "<h3>Known behaviour of systems and applications (not font faults)</h3><ul class='ext'>" + "".join(
+            f"<li><b>{e(x['id'])} {e(x['title'])}</b> <span class='muted'>({e(x['environment'])}, {x['file_count']} file{'s' if x['file_count'] != 1 else ''})</span><br>{e(x['text'])}</li>"
+            for x in r["external"]) + "</ul>"
+    if r.get("not_verified"):
+        extra += "<h3>What this report does not cover</h3><ul class='ext'>" + "".join(f"<li>{e(x)}</li>" for x in r["not_verified"]) + "</ul>"
     parts.append(f"""<section><h2>Summary of results</h2>
 <div class="scroll"><table class="matrix"><tr><th>Category</th><th>Fix</th><th>Confirm</th><th>Harmless</th><th>Symptoms</th><th>Checks</th><th>Flagged</th><th>Passed</th></tr>
-{''.join(rows)}</table></div>{skipped}</section>""")
+{''.join(rows)}</table></div>{skipped}{extra}</section>""")
 
     # ---- issues
     filt = "".join(f'<button data-f="action:{a}">{ACTION_LABEL[a]}</button>' for a in ("fix", "confirm", "ok"))
@@ -217,6 +227,7 @@ def _card(i, r):
 {why}
 <tr><th>Measured</th><td>{measured}</td></tr>
 <tr><th>Expected</th><td>{e(i['expected'])}</td></tr>
+<tr><th>For a tracker</th><td><span class="tk">{e(i['tracker'])}</span> <button class="cp" data-text="{e(i['tracker'])}">Copy</button></td></tr>
 <tr><th>Files</th><td>{e(i['files_summary'])}<details><summary>{len(files)} files</summary><div class="paths">{'<br>'.join(e(f) for f in files)}</div></details></td></tr>
 {gl}
 {basis}
@@ -267,7 +278,8 @@ table{border-collapse:collapse;width:100%}
 .matrix th,.data th{text-align:left;font-size:11px;font-weight:600;color:var(--muted);padding:8px 10px;border-bottom:1px solid var(--line);white-space:nowrap}
 .matrix td,.data td{padding:7px 10px;border-top:1px solid var(--line);vertical-align:top;font-size:12.5px}
 td.n{font-family:var(--mono);text-align:right;font-variant-numeric:tabular-nums;width:70px}
-.ok-list{font-size:11.5px;color:var(--muted)}
+.ext{margin:6px 0 14px;padding-left:20px;font-size:13px}.ext li{margin:4px 0}.ok-list{font-size:11.5px;color:var(--muted)}.ok-list .meas{opacity:.85}.tk{font-family:var(--mono);font-size:12px}
+.cp{font:inherit;font-size:12px;padding:1px 8px;border:1px solid var(--line);background:transparent;color:inherit;border-radius:4px;cursor:pointer}
 .flag-list{font-size:12px;min-width:220px}.flag-list .fl{font-weight:600}.flag-list .fl.fix{color:var(--bad)}.flag-list .fl.confirm{color:var(--warn)}.flag-list .fl.ok{color:var(--accent)}
 .flag-list a{font-family:var(--mono);font-size:11px}
 
@@ -332,5 +344,9 @@ SCRIPT = """<script>
       if(on[k].has(v)){on[k].delete(v);b.classList.remove("on")}else{on[k].add(v);b.classList.add("on")}run()};
   });
   document.getElementById("q").oninput=run;
+  document.addEventListener("click",function(ev){var b=ev.target.closest(".cp");if(!b)return;var text=b.dataset.text,old=b.textContent;
+    function done(ok){b.textContent=ok?"Copied":"Copy failed";setTimeout(function(){b.textContent=old},1400)}
+    function fallback(){var t=document.createElement("textarea");t.value=text;t.style.cssText="position:fixed;opacity:0";document.body.appendChild(t);t.select();var ok=false;try{ok=document.execCommand("copy")}catch(e){}document.body.removeChild(t);done(ok)}
+    if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(text).then(function(){done(true)},fallback)}else fallback()});
 })();
 </script></body></html>"""

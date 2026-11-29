@@ -17,6 +17,7 @@ import inspect as pyinspect  # stdlib; this module is core.inspection
 from collections import Counter, defaultdict
 
 from . import VERSION, inventory, rules
+from . import external as ext
 from .checks import CATEGORIES, REGISTRY, families, in_level, load_all, preset_prefixes
 from .fontview import FontView, assign_outline_keys
 
@@ -27,20 +28,23 @@ CELL = {"fix": "×", "confirm": "△", "ok": "○", "pass": "○", "n/a": "—",
 
 
 def run(paths, profile="release", ots=None, fontbakery=None, font_json=None, facts=None,
-        progress=None, today=None, only=None, level="engineer", preset=None, stage=None):
+        progress=None, today=None, only=None, level="engineer", preset=None, stage=None, charsets=None):
     """Inspect (abs path, relpath) pairs; returns the issues.json dict.
 
     `only` is a list of check-id prefixes ("vf.", "names.gdi_length") to run a subset.
     `preset` names a selection from checks.PRESETS; it cannot be combined with `only`.
     `stage` is called with a short text when a later part of the run starts (the page shows it).
     `level` is "designer" (the drawing checks) or "engineer" (everything); see core/levels.py.
+    `charsets` is {name: code points}: the project's own character sets (core/charset_input.py). Every one is required:
+    it is listed first in the Coverage section and charset.required reports what a style lacks of it.
     """
     load_all()
     facts = facts or inventory.facts_for(paths)
     inv = inventory.build(facts)
     by_rel = {f["path"]: f for f in inv["files"]}
     views = [FontView(p, by_rel[r]) for p, r in paths]
-    ctx = {"fontbakery": fontbakery, "font_json": font_json, "ots": ots}
+    own = {n: frozenset(c) for n, c in (charsets or {}).items()}
+    ctx = {"fontbakery": fontbakery, "font_json": font_json, "ots": ots, "charsets": own}
     for v in views:
         v.ctx_ots = (ots or {}).get(v.rel)
 
@@ -48,7 +52,7 @@ def run(paths, profile="release", ots=None, fontbakery=None, font_json=None, fac
         raise ValueError(f"unknown level {level!r}")
     if level == "designer":
         fontbakery = font_json = None  # file-level inputs; their checks do not run
-        ctx = {"fontbakery": None, "font_json": None, "ots": ots}
+        ctx = {"fontbakery": None, "font_json": None, "ots": ots, "charsets": own}
     if preset and only:
         raise ValueError("preset and only cannot be combined")
     if preset:
@@ -189,13 +193,16 @@ def run(paths, profile="release", ots=None, fontbakery=None, font_json=None, fac
         "checks": [_check_meta(c, status, performed(c)) for c in checks],
         "issues": issues,
         "symptoms": symptoms,
+        "external": ext.detect(views),
+        "not_verified": ext.not_verified(level, preset, len(checks) < len(available), {"fontbakery": bool(fontbakery)}),
         "menus": menus,
         "matrix": _matrix(checks, views, status),
         "fonts": _fonts_table(views),
-        "charsets": _charsets(views),
+        "charsets": _charsets(views, own),
         "languages": _languages(views),
         "errors": errors,
     }
+    _measured(result, checks, views, status)
     result["summary"] = _summary(result)
     return result
 
@@ -257,6 +264,9 @@ def _aggregate(hits, today):
     symptoms = []
     for i, r in enumerate(rows, 1):
         r["id"] = f"P-{i:02d}"
+        # one line to paste into a client's tracker, in the form RT hands its findings over: [No. / handling / severity] what. Fix direction
+        r["tracker"] = (f"[{r['id']} / {ACTION_LABEL[r['action']]} / {r['severity'].title()}] {r['summary']} "
+                        f"({r['files_summary']}). Fix direction: {r['fix']}")
         for text in r.pop("_symptom_texts"):
             sid = f"S-{len(symptoms) + 1:02d}"
             env, _, what = text.partition(": ") if ": " in text else ("", "", text)
@@ -314,6 +324,23 @@ def _title(views):
             break
         common.append(parts[0])
     return " ".join(common) if common else f"{fams[0]} and {len(fams) - 1} more"
+
+
+def _measured(result, checks, views, status):
+    """For a check that passed: what it measured, in one line (the check's `confirm`, else the number of files)."""
+    flagged = {i["check"] for i in result["issues"]}
+    by_rel = {v.rel: v for v in views}
+    for meta, c in zip(result["checks"], checks):
+        if c.id in flagged or not meta["files_checked"] or meta["files_flagged"] or meta["files_error"]:
+            continue
+        text = None
+        if c.confirm:
+            vs = [by_rel[rel] for rel, st in status[c.id].items() if st != "n/a" and rel in by_rel and by_rel[rel].ok]
+            try:
+                text = c.confirm(vs) if vs else None
+            except Exception:
+                text = None
+        meta["measured"] = text or f"{meta['files_checked']} file{'s' if meta['files_checked'] != 1 else ''} checked"
 
 
 def _check_meta(c, status, performed=True):
@@ -375,7 +402,7 @@ def _fonts_table(views):
     return {"fields": [k for k, _ in FONT_FIELDS], "rows": list(rows.values())}
 
 
-def _charsets(views):
+def _charsets(views, own=None):
     """How much of every named character set each style has; styles with the same answer share a group.
 
     Missing code points are stored as ranges: whole blocks missing stay a few numbers.
@@ -386,7 +413,7 @@ def _charsets(views):
     for v in views:
         if not (v.ok and v.is_sfnt):
             continue
-        cov = cs.coverage(v.cmap)
+        cov = cs.coverage(v.cmap, own)
         have = {n: c["have"] for n, c in cov.items()}
         missing = {n: cs.ranges(c["missing"]) for n, c in cov.items() if c["missing"]}
         key = json.dumps([have, missing])
@@ -395,10 +422,18 @@ def _charsets(views):
         v.release()
     out = sorted(({"styles": sorted(g["styles"]), "have": g["have"], "missing": g["missing"]} for g in groups.values()),
                  key=lambda g: g["styles"])
-    return {"source": db["source"],
-            "sets": {n: {"script": db["meta"][n]["script"], "group": db["meta"][n]["group"], "note": db["meta"][n]["note"],
-                         "total": len(c)} for n, c in db["sets"].items()},
-            "groups": out}
+    # an optional set (East Asian code pages) is listed only when some style has a real share of it: a Latin font
+    # is not 0 % of Big5, it is not a Big5 font
+    listed = {n: c for n, c in db["sets"].items()
+              if not db["meta"][n].get("optional") or any(g["have"].get(n, 0) >= 0.02 * len(c) for g in out)}
+    keep = set(listed) | set(own or {})
+    for g in out:
+        g["have"] = {n: h for n, h in g["have"].items() if n in keep}
+        g["missing"] = {n: m for n, m in g["missing"].items() if n in keep}
+    sets = {n: {"script": "", "group": "Yours", "note": "the project's own character set", "total": len(c)} for n, c in (own or {}).items()}
+    sets.update({n: {"script": db["meta"][n]["script"], "group": db["meta"][n]["group"], "note": db["meta"][n]["note"],
+                     "total": len(c)} for n, c in listed.items()})
+    return {"source": db["source"], "sets": sets, "groups": out}
 
 
 def _languages(views):
@@ -444,6 +479,8 @@ def _summary(result):
         row["passed"] = [c["title"] for c in result["checks"] if c["category"] == cat and c["id"] not in with_issues
                          and c["files_checked"] and not c["files_flagged"] and not c["files_error"]]
         row["confirmed"] = row["passed"]  # the name before 0.4; drop one version later
+        row["passed_detail"] = [{"check": c["id"], "title": c["title"], "measured": c.get("measured")}
+                                for c in result["checks"] if c["category"] == cat and c["title"] in row["passed"]]
         row["flagged"] = []
         for c in result["checks"]:
             if c["category"] != cat:

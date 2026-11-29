@@ -50,9 +50,18 @@ def tags_of(v):
     return {e[0] for e in d["entries"]} if d else set()
 
 
+def _span(values, unit=""):
+    lo, hi = min(values), max(values)
+    return f"{lo:,}{unit}" if lo == hi else f"{lo:,}–{hi:,}{unit}"
+
+
+def _glyph_counts(vs):
+    return [v.facts["glyphs"]["count"] for v in vs if v.facts.get("glyphs")]
+
+
 # ------------------------------------------------------------------ container
 
-@check(id="sfnt.header", category="A", scope="file", applies=file_sfnt_raw, raw=True,
+@check(id="sfnt.header", confirm=lambda vs: f"{len(vs)} files; {_span([len(v.facts.get('tables', [])) for v in vs])} tables each; sorted, inside the file, no overlaps", category="A", scope="file", applies=file_sfnt_raw, raw=True,
        title="The sfnt header and table directory are well formed",
        classification="Container / sfnt / Header and table directory",
        what="the file opens, the version tag is known, tables are sorted, inside the file, aligned and do not overlap",
@@ -110,7 +119,7 @@ def _header(v):
                   summary="tables do not start on a 4-byte boundary: " + ", ".join(loose))
 
 
-@check(id="sfnt.required_tables", category="A", scope="file", applies=file_sfnt_raw, raw=True,
+@check(id="sfnt.required_tables", confirm=lambda vs: f"all 8 required tables and the outlines in {len(vs)} files", category="A", scope="file", applies=file_sfnt_raw, raw=True,
        title="The tables every font needs are present",
        classification="Container / sfnt / Required tables",
        what="cmap, head, hhea, hmtx, maxp, name, OS/2, post, and outlines (glyf with loca, or CFF/CFF2)",
@@ -131,7 +140,7 @@ def required_tables(v):
                   summary="required tables missing: " + ", ".join(missing))
 
 
-@check(id="sfnt.outline_match", category="A", scope="file", applies=file_sfnt,
+@check(id="sfnt.outline_match", confirm=lambda vs: f"{len(vs)} files: version tag, maxp and outline table agree", category="A", scope="file", applies=file_sfnt,
        title="Outline tables match the font's declared type",
        classification="Container / sfnt / Outline format",
        what="the version tag, maxp version and outline table agree: TrueType with glyf, or CFF with OTTO; CFF matrix equals 1/unitsPerEm",
@@ -167,7 +176,7 @@ def outline_match(v):
 
 # ------------------------------------------------------------------ tables
 
-@check(id="head.sane", category="A", scope="file", applies=file_sfnt,
+@check(id="head.sane", confirm=lambda vs: f"unitsPerEm {_span([v.facts['metrics']['upm'] for v in vs])}; magic number and loca format valid", category="A", scope="file", applies=file_sfnt,
        title="The head table has valid values",
        classification="Tables / head / Magic number, units per em, loca format",
        what="magicNumber is 0x5F0F3CF5, unitsPerEm is 16–16384, indexToLocFormat is 0 or 1",
@@ -186,7 +195,7 @@ def head_sane(v):
         yield Hit(key="loca format", measured=str(head.indexToLocFormat), expected="0 or 1", summary=f"indexToLocFormat {head.indexToLocFormat} is not 0 or 1")
 
 
-@check(id="maxp.counts", category="A", scope="file", applies=file_sfnt,
+@check(id="maxp.counts", confirm=lambda vs: f"{_span(_glyph_counts(vs))} glyphs per font; maxp, hmtx, loca or CharStrings and post agree", category="A", scope="file", applies=file_sfnt,
        title="Glyph counts agree between tables",
        classification="Tables / maxp / Glyph count",
        what="maxp.numGlyphs matches hmtx, loca (or CharStrings in CFF) and post",
@@ -229,7 +238,7 @@ def counts(v):
                           summary=f"post lists {have} glyph names; maxp says {n}")
 
 
-@check(id="cmap.usable", category="A", scope="file", applies=file_sfnt,
+@check(id="cmap.usable", confirm=lambda vs: f"{_span([v.facts['glyphs']['cmap'] for v in vs])} characters mapped per font; a Windows Unicode subtable, a space, no missing glyphs", category="A", scope="file", applies=file_sfnt,
        title="The cmap can be used by the system",
        classification="Tables / cmap / Subtables",
        what="a Windows Unicode subtable (3,1 or 3,10), glyphs that exist, and a space",
@@ -272,7 +281,7 @@ def checksum(data):
     return sum(words) & 0xFFFFFFFF
 
 
-@check(id="sfnt.checksums", category="A", scope="file", applies=file_sfnt_raw, raw=True,
+@check(id="sfnt.checksums", confirm=lambda vs: f"{len(vs)} files: every table checksum and the file checksum match", category="A", scope="file", applies=file_sfnt_raw, raw=True,
        title="Table checksums are correct",
        classification="Container / sfnt / Checksums",
        what="every table matches the checksum in the directory, and head.checkSumAdjustment matches the whole file",
@@ -305,7 +314,7 @@ def checksums(v):
                       summary="head.checkSumAdjustment does not match the file")
 
 
-@check(id="os2.fstype", category="F", scope="file", applies=file_sfnt,
+@check(id="os2.fstype", confirm=lambda vs: "fsType " + ", ".join(sorted({str(v.facts['style'].get('fs_type')) for v in vs})), category="F", scope="file", applies=file_sfnt,
        title="Embedding permissions are valid and intended",
        classification="Tables / OS/2 / fsType",
        what="fsType has no reserved bits, no contradictory permissions, and does not forbid embedding unintentionally",

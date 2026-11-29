@@ -33,10 +33,11 @@ from core.inspection import run  # noqa: E402
 from test_checks import DIGITS_TF, FEA_CLEAN, W, add_legacy_kern, features_font  # noqa: E402
 
 RUN_IN_PAGE = """
-async ([rels, level, preset]) => {
+async ([rels, level, preset, charsets]) => {
   const files = await Promise.all(rels.map(async (rel) =>
     ({ path: rel, buf: await (await fetch("/" + rel)).arrayBuffer() })));
   await window.checker.setTarget(files);
+  window.checker.state.charsets = charsets || [];
   const out = await window.checker.runInspection({ attachments: false, level, preset });
   if (!out) throw new Error(document.querySelector("#insp-state").textContent);
   return JSON.stringify(out.issues);
@@ -87,11 +88,15 @@ def main():
             page.goto(url)
             page.wait_for_function("document.body.innerText.includes('ready ·')", timeout=180_000)
             # (level, preset): full runs at both levels, and the selections that change what runs
-            for level, preset in (("designer", None), ("engineer", None), ("engineer", "differences"), ("designer", "glyphs")):
-                in_browser = json.loads(page.evaluate(RUN_IN_PAGE, [rels, level, preset]))
+            own = [{"name": "House Latin", "text": "A B C À É € U+0100-0101 Euro", "filename": None}]
+            from core.charset_input import parse
+            own_terminal = {c["name"]: parse(c["text"], c["filename"]) for c in own}
+            for level, preset, sets in (("designer", None, None), ("engineer", None, None), ("engineer", "differences", None),
+                                        ("designer", "glyphs", None), ("designer", None, own)):
+                in_browser = json.loads(page.evaluate(RUN_IN_PAGE, [rels, level, preset, sets]))
                 ots = {rel: "ok" for rel in rels}  # the browser loaded every font, which is its OTS verdict
-                in_terminal = json.loads(json.dumps(run(paths, ots=ots, level=level, preset=preset)))
-                level = f"{level} / {preset or 'all'}"
+                in_terminal = json.loads(json.dumps(run(paths, ots=ots, level=level, preset=preset, charsets=own_terminal if sets else None)))
+                level = f"{level} / {preset or 'all'}{' + own set' if sets else ''}"
                 res = inventory.compare(in_terminal, in_browser)
                 n = len(in_browser["issues"])
                 if res["same"]:

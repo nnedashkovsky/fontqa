@@ -208,3 +208,183 @@ def fractional(v):
     if hits:
         yield Hit(key="fractional coordinates", measured=f"{len(hits)} glyphs", expected="integers",
                   glyphs=hits, summary=f"{len(hits)} glyphs have fractional coordinates")
+
+
+# ------------------------------------------------------------------ direction and leftovers
+
+def _flatten(segs, steps=6):
+    """Polygon of a contour: segment ends, curves sampled."""
+    poly = []
+    for kind, pts in segs:
+        poly.append(pts[0])
+        if kind == "line":
+            continue
+        for i in range(1, steps):
+            t = i / steps
+            mt = 1 - t
+            if kind == "cubic":
+                p0, p1, p2, p3 = pts
+                poly.append((mt ** 3 * p0[0] + 3 * mt * mt * t * p1[0] + 3 * mt * t * t * p2[0] + t ** 3 * p3[0],
+                             mt ** 3 * p0[1] + 3 * mt * mt * t * p1[1] + 3 * mt * t * t * p2[1] + t ** 3 * p3[1]))
+            else:
+                p0, p1, p2 = pts
+                poly.append((mt * mt * p0[0] + 2 * mt * t * p1[0] + t * t * p2[0], mt * mt * p0[1] + 2 * mt * t * p1[1] + t * t * p2[1]))
+    return poly
+
+
+def _area(poly):
+    """Signed area: positive when the contour runs counterclockwise (y up)."""
+    return sum(a[0] * b[1] - b[0] * a[1] for a, b in zip(poly, poly[1:] + poly[:1])) / 2
+
+
+def _inside(point, poly):
+    x, y = point
+    inside = False
+    for (x1, y1), (x2, y2) in zip(poly, poly[1:] + poly[:1]):
+        if (y1 > y) != (y2 > y) and x < (x2 - x1) * (y - y1) / (y2 - y1) + x1:
+            inside = not inside
+    return inside
+
+
+def _glyf_contours(glyf, name):
+    """[(points, on-curve flags)] of a simple TrueType glyph, from its coordinates; None for composites and empty glyphs."""
+    g = glyf[name]
+    if g.numberOfContours <= 0:
+        return None
+    coords, ends, flags = g.getCoordinates(glyf)
+    out, start = [], 0
+    for end in ends:
+        out.append((list(coords[start:end + 1]), [bool(f & 1) for f in flags[start:end + 1]]))
+        start = end + 1
+    return out
+
+
+def _contained(poly, other):
+    """Most of the contour's points lie inside the other contour (a single point on a shared edge says nothing)."""
+    step = max(1, len(poly) // 9)
+    sample = poly[::step][:9]
+    return sum(_inside(p, other) for p in sample) * 2 > len(sample)
+
+
+def _wrong_direction_glyf(glyf, name):
+    contours = _glyf_contours(glyf, name)
+    if not contours:
+        return 0
+    polys = [(pts, _area(pts)) for pts, _ in contours if len(pts) >= 3]
+    bad = 0
+    for i, (poly, area) in enumerate(polys):
+        if area <= 1:
+            continue
+        if not any(_contained(poly, other) for j, (other, a) in enumerate(polys) if j != i and abs(a) > abs(area)):
+            bad += 1
+    return bad
+
+
+def _wrong_direction(v, name):
+    """Outer contours (inside no other contour of the glyph) that run counterclockwise: TrueType wants clockwise."""
+    polys = [_flatten(list(_segments(c))) for c in _contours(v, name)]
+    polys = [(p, _area(p)) for p in polys if len(p) >= 3]
+    bad = 0
+    for i, (poly, area) in enumerate(polys):
+        if area <= 1:  # clockwise, or too small to tell
+            continue
+        if not any(_contained(poly, other) for j, (other, a) in enumerate(polys) if j != i and abs(a) > abs(area)):
+            bad += 1
+    return bad
+
+
+def _concentrated(hits, total):
+    """A rule that fires in a large part of the glyphs describes the drawing, not a slip."""
+    return total >= 20 and len(hits) > 0.4 * total
+
+
+@check(id="outline.direction", confirm=lambda vs: f"{sum(v.facts['glyphs']['count'] for v in vs):,} glyphs in {len(vs)} files, outer contours clockwise", category="C", scope="outline", applies=lambda v: v.facts.get("outline") == "glyf",
+       title="Outer contours run clockwise",
+       classification="Outlines / Contour direction / Outer contours counterclockwise",
+       what="in TrueType outlines every outer contour runs clockwise (the filled side is on the right)",
+       basis="OpenType spec, TrueType fundamentals: 'the black space will always be to the right'. Rasterizers and "
+             "hinting that follow the convention misjudge a counterclockwise outer contour.",
+       fix="Reverse the direction of the listed glyphs' outer contours in the source (Glyphs: Paths > Correct Path Direction).",
+       severity="low")
+def direction(v):
+    hits, total = [], 0
+    glyf = v.font["glyf"]
+    for name in v.glyph_order:
+        n = _wrong_direction_glyf(glyf, name)
+        total += 1
+        if n:
+            hits.append(f"{glyph_label(v, name)} ×{n}")
+    if _concentrated(hits, total):
+        yield Hit(key="direction across the font", measured=f"{len(hits)} of {total} glyphs", expected="clockwise outer contours",
+                  action="ok", summary=f"outer contours are counterclockwise in {len(hits)} of {total} glyphs: the whole font is built that way")
+    elif hits:
+        yield Hit(key="outer contours counterclockwise", measured=f"{len(hits)} glyphs", expected="clockwise",
+                  glyphs=hits, summary=f"{len(hits)} glyphs have counterclockwise outer contours")
+
+
+def _leftovers_glyf(glyf, name):
+    """The same finding from a TrueType glyph's points: a line that turns back on itself between on-curve points, or a thin triangle."""
+    contours = _glyf_contours(glyf, name)
+    n = 0
+    for pts, on in contours or []:
+        k = len(pts)
+        if k == 3 and all(on):
+            sides = [math.dist(pts[i], pts[(i + 1) % 3]) for i in range(3)]
+            if max(sides) > 0 and 2 * abs(_area(pts)) / max(sides) < 2:
+                n += 1
+                continue
+        for i in range(k):
+            if not (on[i - 1] and on[i] and on[(i + 1) % k]):
+                continue
+            a, b, c = pts[i - 1], pts[i], pts[(i + 1) % k]
+            u, w = (b[0] - a[0], b[1] - a[1]), (c[0] - b[0], c[1] - b[1])
+            lu, lw = math.hypot(*u), math.hypot(*w)
+            if lu > 0 and lw > 0 and (u[0] * w[0] + u[1] * w[1]) / (lu * lw) < -0.9995:
+                n += 1
+    return n
+
+
+def _leftovers(v, name):
+    """Contours that go back along themselves: 2-point loops, thin triangles, spikes (a line that returns on its own path)."""
+    n = 0
+    for contour in _contours(v, name):
+        segs = list(_segments(contour))
+        lines = [pts for kind, pts in segs if kind == "line"]
+        if len(segs) == 3 and len(lines) == 3:  # a thin triangle: the smallest height is a sliver
+            poly = [pts[0] for _, pts in segs]
+            sides = [math.dist(poly[i], poly[(i + 1) % 3]) for i in range(3)]
+            if max(sides) > 0 and 2 * abs(_area(poly)) / max(sides) < 2:
+                n += 1
+                continue
+        for (k1, a), (k2, b) in zip(segs, segs[1:] + segs[:1]):
+            if k1 != "line" or k2 != "line":
+                continue
+            u, w = (a[1][0] - a[0][0], a[1][1] - a[0][1]), (b[1][0] - b[0][0], b[1][1] - b[0][1])
+            lu, lw = math.hypot(*u), math.hypot(*w)
+            if lu > 0 and lw > 0 and (u[0] * w[0] + u[1] * w[1]) / (lu * lw) < -0.9995:
+                n += 1
+    return n
+
+
+@check(id="outline.overlap_leftovers", category="C", scope="outline", applies=sfnt,
+       title="No leftovers of overlap removal",
+       classification="Outlines / Contour points / Contours that retrace themselves",
+       what="no two-point contours, thin three-point contours or spikes (a line that turns back along its own path)",
+       basis="Merging overlaps can leave a contour that covers no area; it draws nothing but adds points, "
+             "and in a variable font it breaks the match between masters (usually harmless).",
+       fix="Remove the leftover contours or points in the source after overlap removal (Glyphs: Remove Overlap, then Tidy Up Paths).",
+       severity="low", action="confirm")
+def overlap_leftovers(v):
+    hits, total = [], 0
+    glyf = v.font["glyf"] if v.facts.get("outline") == "glyf" else None
+    for name in v.glyph_order:
+        n = _leftovers_glyf(glyf, name) if glyf is not None else _leftovers(v, name)
+        total += 1
+        if n:
+            hits.append(f"{glyph_label(v, name)} ×{n}")
+    if _concentrated(hits, total):
+        yield Hit(key="leftovers across the font", measured=f"{len(hits)} of {total} glyphs", expected="none", action="ok",
+                  summary=f"{len(hits)} of {total} glyphs have contours that retrace themselves: the drawing is built that way")
+    elif hits:
+        yield Hit(key="contours that retrace themselves", measured=f"{len(hits)} glyphs", expected="none", glyphs=hits,
+                  summary=f"{len(hits)} glyphs have contours that retrace themselves (leftovers of overlap removal)")

@@ -242,7 +242,7 @@ json.dumps(r, ensure_ascii=False, sort_keys=True)
     return { setup, result };
   },
 
-  async inspect({ role, paths, facts, ots, fontbakery, fontJson, refs, attachments, profile, level, preset, only }) {
+  async inspect({ role, paths, facts, ots, fontbakery, fontJson, refs, attachments, profile, level, preset, only, charsets }) {
     const t0 = performance.now();
     let fb = null;
     if (fontbakery) {
@@ -278,6 +278,8 @@ from core.report_html import render as render_html
 a = json.loads(ARGS)
 facts = [dict(f) for f in a["facts"]] if a["facts"] else None
 paths = [(f"/in/{a['role']}/{p}", p) for p in a["paths"]]
+from core.charset_input import parse as parse_charset
+own = {c["name"]: parse_charset(c["text"], c.get("filename")) for c in (a["charsets"] or [])}
 prof = None
 if a["profile"]:  # window.checker.runInspection({profile: true}) — where the browser spends its time
     import cProfile
@@ -285,7 +287,7 @@ if a["profile"]:  # window.checker.runInspection({profile: true}) — where the 
     prof.enable()
 r = run(paths, ots=a["ots"], fontbakery=a["fb"],
         font_json=a["fontJson"], facts=facts, progress=lambda n, t, p: progress_js(n, t, p), level=a["level"],
-        preset=a["preset"], only=a["only"], stage=lambda text: stage_js(text))
+        preset=a["preset"], only=a["only"], stage=lambda text: stage_js(text), charsets=own)
 names, extra = [], ""
 if a["attachments"]:
     stage_js("attachments")
@@ -304,9 +306,19 @@ if prof:
     profile = buf.getvalue()
 stage_js("report")
 json.dumps({"issues": r, "profile": profile, "html": render_html(r, extra, names), "pages": names}, ensure_ascii=False, sort_keys=True)
-`, { role, paths, facts, ots, fb, fontJson, refs: refs || [], attachments: attachments !== false, profile: !!profile, level: level || "designer", preset: preset || null, only: only || null });
+`, { role, paths, facts, ots, fb, fontJson, refs: refs || [], attachments: attachments !== false, profile: !!profile, level: level || "designer", preset: preset || null, only: only || null, charsets: charsets || [] });
     out.ms = Math.round(performance.now() - t0);
     return out;
+  },
+
+  // a person's character set is read here too, so the page can say at once whether it parses and how many characters it has
+  async charset({ text, filename }) {
+    return runPy(`
+import json
+from core.charset_input import parse
+a = json.loads(ARGS)
+json.dumps({"count": len(parse(a["text"], a["filename"]))})
+`, { text, filename: filename || null });
   },
 
   // an attachment page is built when someone opens it: building all of them took most of a check

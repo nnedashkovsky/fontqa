@@ -81,6 +81,26 @@ def _doubled_point(pen):
     pen.closePath()
 
 
+def _counterclockwise(pen):
+    pen.moveTo((50, 0))
+    pen.lineTo((550, 0))
+    pen.lineTo((550, 700))
+    pen.lineTo((50, 700))
+    pen.closePath()
+
+
+def _with_spike(pen):
+    """A box with a line that goes out and comes back along itself."""
+    pen.moveTo((50, 0))
+    pen.lineTo((50, 700))
+    pen.lineTo((300, 700))
+    pen.lineTo((300, 790))
+    pen.lineTo((300, 700))
+    pen.lineTo((550, 700))
+    pen.lineTo((550, 0))
+    pen.closePath()
+
+
 def _fractional(pen):
     pen.moveTo((50.5, 0))
     pen.lineTo((50.5, 700))
@@ -180,16 +200,21 @@ CASES = {
     "charset.family_same": lambda d: fk.family(d, per_style={"Bold": {"chars": [c for c in W if c != 0x20AC]}}),
     "charset.store_minimum": lambda d: one(d, chars=[c for c in W if c != 0x20AC]),
     # a Windows-1252 font lacks ő ű: Hungarian is one step away
+    "charset.required": lambda d: (one(d), {"charsets": {"House Latin": {0x41, 0x20AC, 0x100}}})[1],
     "charset.languages_almost": lambda d: one(d),
     "glyphs.empty_mapped": lambda d: one(d, empty={0x41}),
     "glyphs.notdef": lambda d: one(d, shapes={".notdef": lambda pen: None}),
     "glyphs.spaces": lambda d: one(d, widths={0xA0: 400}),
+    "glyphs.canonical_twins": lambda d: one(d, chars=sorted(set(__import__("fontkit").western()) | {0x212B}),
+                                             shapes={0x212B: _counterclockwise}),
     "glyphs.tabular": lambda d: features_font(d, widths={0x301: 0, "uni0031.tf": 580}),
     "glyphs.mark_widths": lambda d: features_font(d, widths={0x301: 200}),
     "widths.near_equal": lambda d: fk.family(d, styles=("Light", "Regular", "Bold"),
                                              per_style={"Light": {"widths": {0x41: 601}}}),
     # outlines
     "outline.extrema": lambda d: one(d, shapes={0x4F: _quad_bulge}),
+    "outline.direction": lambda d: one(d, shapes={0x4F: _counterclockwise}),
+    "outline.overlap_leftovers": lambda d: one(d, shapes={0x4F: _with_spike}),
     "outline.zero_length": lambda d: one(d, shapes={0x41: _doubled_point}),
     "outline.fractional": lambda d: one(d, "TestSans-Regular.otf", cff=True, shapes={0x41: _fractional}),
     # layout
@@ -285,7 +310,7 @@ def clean(tmp_path_factory):
 ALLOWED_ON_CLEAN = {("names.full_name_matches", "full name differs in case, spacing or Regular"),
                     ("vf.var_tables", "HVAR without side-bearing maps"),
                     ("charset.languages_almost", "languages one step away")}
-NEED_INPUT = {"external.fontbakery", "release.font_json", "charset.languages_almost"}
+NEED_INPUT = {"external.fontbakery", "release.font_json", "charset.languages_almost", "charset.required"}
 
 
 def test_clean_set_is_silent(clean):
@@ -376,7 +401,7 @@ def test_partial_run_is_marked_everywhere(tmp_path):
     paths = inventory.collect([str(tmp_path)])
     result = run(paths, preset="differences", ots={rel: "ok" for _, rel in paths})
     assert result["scope"]["run"] == 6 and result["scope"]["partial"]
-    assert "Partial run: 6 of 65 checks" in render(result)
+    assert "Partial run: 6 of 69 checks" in render(result)
     assert render_xlsx(result)[:2] == b"PK"
 
 
@@ -677,3 +702,23 @@ def test_install_preset_is_silent_on_a_good_font_and_loud_on_a_broken_one(tmp_pa
     found = {i["check"] for i in inspect(bad, preset="install")["issues"]}
     assert "maxp.counts" in found
     assert "install" in PRESETS
+
+
+def test_issue_carries_a_tracker_line_and_passed_checks_say_what_was_measured(tmp_path):
+    one(tmp_path, widths={0xA0: 400})
+    result = inspect(tmp_path)
+    issue = next(i for i in result["issues"] if i["check"] == "glyphs.spaces")
+    assert issue["tracker"].startswith(f"[{issue['id']} / ") and issue["fix"] in issue["tracker"]
+    measured = {c["id"]: c.get("measured") for c in result["checks"]}
+    assert "glyphs per font" in measured["maxp.counts"] and measured["sfnt.header"]
+    detail = [x for row in result["summary"]["by_category"].values() for x in row["passed_detail"]]
+    assert any(x["check"] == "maxp.counts" and x["measured"] for x in detail)
+
+
+def test_known_behaviour_and_what_is_not_verified_are_listed(tmp_path):
+    fk.variable(tmp_path)
+    result = inspect(tmp_path)
+    assert result["not_verified"] and any("menus.html" in t for t in result["not_verified"])
+    ids = [x["id"] for x in result["external"]]
+    assert ids == [f"E-{n:02d}" for n in range(1, len(ids) + 1)]
+    assert any("twice" in x["title"] for x in result["external"])

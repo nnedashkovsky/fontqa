@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.11.0 — 2026-11-30
+
+From RT's inspection of Volvo Centum TC (see CHECKER/PLAN-BLOCKS-2-5.md, block 9).
+
+- New checks (69 in all, 25 at the Designer level): `outline.direction` (outer TrueType contours run clockwise; RT's P-03), `outline.overlap_leftovers` (two-point contours, thin triangles and spikes after overlap removal; P-04, P-22), `glyphs.canonical_twins` (Ohm, Angstrom, Kelvin, compatibility ideographs drawn like what they normalize to; P-09, P-10), `charset.required` (the project's own character sets). Both outline checks read TrueType glyphs from their coordinates (a 17 000-glyph font takes 4 s, not 15 s); a rule that fires in over 40 % of the glyphs becomes one Harmless finding.
+- Own character sets (4.1): text, `U+` codes and ranges, glyph names or a FontLab `.nam` file give the same set (`core/charset_input.py`); a mistake is an error, never a gap. On the page (Own character set, kept in the browser) and with `--charset`. Listed first in Coverage under "Yours".
+- Coverage: Big5 (cp950), Big5-HKSCS (2004), GBK, Shift JIS and KS X 1001 from Python's codecs (`scripts/add_cjk_charsets.py`, no download); shown only for a font that has 2 % of one. The current HKSCS (2025) and the WHATWG Big5 table are newer: load them as your own set.
+- Report: every finding has "For a tracker" — one line `[P-01 / Fix / Medium] … Fix direction: …` to paste into a client's tracker, with a Copy button, and a column in the xlsx. Passed checks say what they measured ("18 608 glyphs per font; maxp, hmtx, loca and post agree"; xlsx column Measured). A "Known behaviour of systems and applications" list (E-01…: Office for Mac listing a default instance twice, Regular left out through STAT, synthetic bold) keeps behaviour no font can change from being read as a fault. "What this report does not cover" lists what no check can see. xlsx sheet "Not covered".
+- `issues.json`: `tracker` per issue, `measured` per check, `summary.by_category[*].passed_detail`, `external`, `not_verified`, `charsets` with the project's sets.
+
 ## 0.10.1 — 2026-11-24
 
 - Confirmed by installing: a font with `head.magicNumber` = 0 installs on both macOS and Windows. `docs/install-matrix.md` and the `head.sane` card say so; the check stays Harmless.
