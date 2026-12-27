@@ -22,8 +22,8 @@ Less noise. Measured with `tests/corpus.py` on 20 families that are in use every
 
 Rules that were wrong, found by running 20 installed families and the fonts RT inspected.
 
-- `outline.direction` reported a correct zero (Volvo Centum TC App Dark Display): the fast path measured the control points, which lie outside the curve. It now uses points on the curve. On ten TrueType fonts it gives the answer of the exact path for every glyph compared, and on Volvo Centum TC it names exactly RT's two glyphs, U+3001 and U+FF64.
-- `layout.kern_shadowed` reported 12 pairs of the Volvo Centum TC variable font that Chrome and macOS do kern. It ignored the pair list at the start of the lookup, which answers before the class subtables. A pair that already gets the same value earlier is no longer reported; the rest stands (measured in Chromium 159 and CoreText; only the old HarfBuzz 8.3 applies hidden pairs).
+- `outline.direction` reported a correct zero (a large Traditional Chinese font): the fast path measured the control points, which lie outside the curve. It now uses points on the curve. On ten TrueType fonts it gives the answer of the exact path for every glyph compared, and on that font it names exactly the two glyphs an outside inspection had listed, U+3001 and U+FF64.
+- `layout.kern_shadowed` reported 12 pairs of a large Traditional Chinese variable font that Chrome and macOS do kern. It ignored the pair list at the start of the lookup, which answers before the class subtables. A pair that already gets the same value earlier is no longer reported; the rest stands (measured in Chromium 159 and CoreText; only the old HarfBuzz 8.3 applies hidden pairs).
 - New check `file.readable` (70 in all, 26 at the Designer level): a file that does not open is named at both levels, and the finding says when it is an empty file, a web page, a ZIP or a PDF. In 0.9.0 this was fixed only for the Engineer level.
 - `glyphs.empty_mapped` no longer reports characters that are blank by definition: U+034F, U+2800, Hangul fillers, variation selectors.
 - Publishing: six deployments failed in November and the site stayed at 0.9.0 until 27 December. The deployment is a job of its own with a second attempt, and `tests/live_version.py` compares the live site with the checkout afterwards.
@@ -34,7 +34,7 @@ Rules that were wrong, found by running 20 installed families and the fonts RT i
 
 ## 0.11.0 — 2026-11-30
 
-From RT's inspection of Volvo Centum TC (see CHECKER/PLAN-BLOCKS-2-5.md, block 9).
+From an outside inspection of a large Traditional Chinese family (see CHECKER/PLAN-BLOCKS-2-5.md, block 9).
 
 - New checks (69 in all, 25 at the Designer level): `outline.direction` (outer TrueType contours run clockwise; RT's P-03), `outline.overlap_leftovers` (two-point contours, thin triangles and spikes after overlap removal; P-04, P-22), `glyphs.canonical_twins` (Ohm, Angstrom, Kelvin, compatibility ideographs drawn like what they normalize to; P-09, P-10), `charset.required` (the project's own character sets). Both outline checks read TrueType glyphs from their coordinates (a 17 000-glyph font takes 4 s, not 15 s); a rule that fires in over 40 % of the glyphs becomes one Harmless finding.
 - Own character sets (4.1): text, `U+` codes and ranges, glyph names or a FontLab `.nam` file give the same set (`core/charset_input.py`); a mistake is an error, never a gap. On the page (Own character set, kept in the browser) and with `--charset`. Listed first in Coverage under "Yours".

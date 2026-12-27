@@ -91,7 +91,7 @@ def _counterclockwise(pen):
 
 def _quad_ring(pen, reverse_outer=False):
     """An O of curves whose counter is nearly as large as the letter: the control points of the inner contour lie
-    outside the outer curve, as in the zero of Volvo Centum TC."""
+    outside the outer curve, as in the zero of a real font."""
     def ellipse(rx, ry, clockwise):
         k, cx, cy = 0.4142, 300, 350
         ring = [(rx, 0), (rx, k * ry), (k * rx, ry), (0, ry), (-k * rx, ry), (-rx, k * ry),
@@ -807,7 +807,7 @@ A, T, V_, Y = "uni0041", "uni0054", "uni0056", "uni0059"
     # T has a class in the first subtable (after V), so A + T gets its empty value
     ("an empty value answers first", ([(A, A, -50), (V_, T, -20)], [(A, T, -30)]), 1),
     ("the same value answers first", ([(A, T, -30)], [(A, f"{T} {Y}", -30)]), 1),   # only A + Y is lost
-    # a list of single pairs at the start answers first: Volvo Centum TC keeps & + Cyrillic kerned this way
+    # a list of single pairs at the start answers first: a real variable font keeps & + Cyrillic kerned this way
     ("a pair list named it before", ([(f"{A} {V_}", f"{A} {V_}", -50)], [(f"{A} {T}", f"{T} {Y}", -30)], f"  pos {A} {T} -30;\n  pos {A} {Y} -30;"), 0),
     ("the pair list says another value", ([(f"{A} {V_}", f"{A} {V_}", -50)], [(f"{A} {T}", f"{T} {Y}", -30)], f"  pos {A} {T} -10;\n  pos {A} {Y} -30;"), 1),
     ("no shared first glyph", ([(A, T, -30)], [(V_, T, -30)]), 0),

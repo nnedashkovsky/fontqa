@@ -49,7 +49,7 @@ CASES = [
     ("ID 2 linked as Bold for a Semibold (Adobe Caslon Pro)",
      n(i1="Adobe Caslon Pro", i2="Bold", i4="Adobe Caslon Pro Semibold", i16="Adobe Caslon Pro", i17="Semibold"),
      "match", "Adobe Caslon Pro Semibold"),
-    ("Regular left out of a longer style (Volvo Centum Dark Regular)",
+    ("Regular left out of a longer style (Acme Sans Dark Regular)",
      n(i1="Acme Sans Dark", i2="Regular", i4="Acme Sans Dark", i16="Acme Sans", i17="Dark Regular"), "harmless", "Acme Sans Dark Regular"),
     ("case and spaces differ", n(i1="Acme Sans", i2="Bold", i4="acme  sans bold"), "harmless", "Acme Sans Bold"),
     ("ID 16 present, ID 17 missing: ID 2 is the style", n(i1="Acme Sans", i2="Bold", i4="Acme Sans Bold", i16="Acme Sans"),
