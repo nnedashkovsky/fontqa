@@ -8,10 +8,10 @@ observed, not what the spec says; an empty cell means not tested. Update the tab
 | `00-good.ttf` | none | | | yes | yes | silent |
 | `01-bad-magic.ttf` | `head.magicNumber` is 0 | yes | yes | yes | **no** | `head.sane` · Harmless |
 | `02-no-name-table.ttf` | no `name` table | **no** | **no** | yes | **no** | `sfnt.required_tables`, `names.required` · Fix |
-| `03-no-cmap-table.ttf` | no `cmap` table | **no** | **no** | yes | **no** | `sfnt.required_tables`, `sfnt.header` · Fix |
+| `03-no-cmap-table.ttf` | no `cmap` table | **no** | **no** | yes | **no** | `sfnt.required_tables`, `file.readable` · Fix |
 | `04-numglyphs-wrong.ttf` | `maxp.numGlyphs` 999, tables hold 220 | **no** | **no** | yes | **no** | `maxp.counts` · Fix |
-| `05-truncated.ttf` | file cut off in its last table | **no** | **no** | yes | **no** | `sfnt.header` · Fix |
-| `06-bad-version-tag.ttf` | unknown version tag `XXXX` | **no** | **no** | **no** | **no** | `sfnt.header` · Fix |
+| `05-truncated.ttf` | file cut off in its last table | **no** | **no** | yes | **no** | `sfnt.header`, `file.readable` · Fix |
+| `06-bad-version-tag.ttf` | unknown version tag `XXXX` | **no** | **no** | **no** | **no** | `sfnt.header`, `file.readable` · Fix |
 | `07-bad-checksum.ttf` | a table edited, checksums not recomputed | yes | yes | yes | **no** | `sfnt.checksums` · Harmless |
 | `08-glyf-with-OTTO-tag.otf` | version tag `OTTO` over TrueType outlines | **no** | **no** | **no** | yes | `sfnt.outline_match` · Fix |
 

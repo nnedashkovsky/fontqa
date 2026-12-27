@@ -79,6 +79,8 @@ class Check:
 # Checks a type designer runs: what concerns the drawing (core/levels.py).
 # Everything else is file-level and runs at the engineer level only.
 DESIGNER = frozenset({
+    # a file that does not open concerns everyone
+    "file.readable",
     # character set and family
     "charset.family_same", "charset.store_minimum", "charset.required", "charset.languages_almost", "glyphs.empty_mapped", "glyphs.notdef",
     # outlines
@@ -103,7 +105,7 @@ PRESETS = {
                     "about": "checks that compare fonts with each other: character set, widths, vertical metrics, "
                              "family-wide names, copies in App/Desktop/Web, variable against static"},
     "install": {"title": "Installs in the operating system",
-                "prefixes": ["sfnt.", "head.sane", "maxp.counts", "cmap.usable", "os2.fstype", "external.ots", "names.required", "names.postscript", "names.gdi_length", "names.mac_mirror",
+                "prefixes": ["file.", "sfnt.", "head.sane", "maxp.counts", "cmap.usable", "os2.fstype", "external.ots", "names.required", "names.postscript", "names.gdi_length", "names.mac_mirror",
                              "names.unique", "names.version"],
                 "about": "the file is accepted and gets a usable name: sfnt header and directory, required tables, outline type, "
                          "head, glyph counts, cmap, checksums, embedding bits, OTS, required name records, PostScript name, "

@@ -23,9 +23,15 @@ WHITESPACE = {0x0009, 0x000A, 0x000D, 0x0020, 0x00A0, 0x1680, 0x180E, 0x2028, 0x
               0x202F, 0x205F, 0x3000, 0xFEFF} | set(range(0x2000, 0x200F)) | set(range(0x2060, 0x2065))
 
 
+# Invisible by definition although their category is a letter, a mark or a symbol: Default_Ignorable_Code_Point
+# (grapheme joiner, Hangul fillers, Khmer inherent vowels, variation selectors), the blank Braille pattern, the null notehead
+INVISIBLE = ({0x034F, 0x115F, 0x1160, 0x17B4, 0x17B5, 0x2800, 0x3164, 0xFFA0, 0x1D159} | set(range(0x180B, 0x1810))
+             | set(range(0xFE00, 0xFE10)) | set(range(0xE0100, 0xE01F0)))
+
+
 def is_blank_codepoint(cp):
     """Characters that are allowed (or expected) to have no outline."""
-    if cp in WHITESPACE:
+    if cp in WHITESPACE or cp in INVISIBLE:
         return True
     return unicodedata.category(chr(cp)) in ("Zs", "Zl", "Zp", "Cc", "Cf")
 

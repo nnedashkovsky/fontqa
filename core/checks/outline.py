@@ -266,23 +266,29 @@ def _contained(poly, other):
     return sum(_inside(p, other) for p in sample) * 2 > len(sample)
 
 
-def _wrong_direction_glyf(glyf, name):
-    contours = _glyf_contours(glyf, name)
-    if not contours:
-        return 0
-    polys = [(pts, _area(pts)) for pts, _ in contours if len(pts) >= 3]
-    bad = 0
-    for i, (poly, area) in enumerate(polys):
-        if area <= 1:
+def _curve_polygon(pts, on):
+    """Points that lie on a TrueType contour: its on-curve points, the implied ones, and the middle of every curve.
+
+    The control points themselves lie outside the curve: a polygon of them makes a counter look larger than the
+    outer contour around it (that is how a correct zero was reported in 0.11.0).
+    """
+    n, out = len(pts), []
+    for i in range(n):
+        p, q = pts[i], pts[(i + 1) % n]
+        if on[i]:
+            out.append(p)
             continue
-        if not any(_contained(poly, other) for j, (other, a) in enumerate(polys) if j != i and abs(a) > abs(area)):
-            bad += 1
-    return bad
+        o = pts[i - 1]
+        start = o if on[i - 1] else ((o[0] + p[0]) / 2, (o[1] + p[1]) / 2)
+        end = q if on[(i + 1) % n] else ((p[0] + q[0]) / 2, (p[1] + q[1]) / 2)
+        out.append(((start[0] + 2 * p[0] + end[0]) / 4, (start[1] + 2 * p[1] + end[1]) / 4))
+        if not on[(i + 1) % n]:
+            out.append(end)
+    return out
 
 
-def _wrong_direction(v, name):
-    """Outer contours (inside no other contour of the glyph) that run counterclockwise: TrueType wants clockwise."""
-    polys = [_flatten(list(_segments(c))) for c in _contours(v, name)]
+def _reversed_outer(polys):
+    """How many contours run counterclockwise without lying inside a larger one: TrueType wants outer contours clockwise."""
     polys = [(p, _area(p)) for p in polys if len(p) >= 3]
     bad = 0
     for i, (poly, area) in enumerate(polys):
@@ -291,6 +297,15 @@ def _wrong_direction(v, name):
         if not any(_contained(poly, other) for j, (other, a) in enumerate(polys) if j != i and abs(a) > abs(area)):
             bad += 1
     return bad
+
+
+def _wrong_direction_glyf(glyf, name):
+    return _reversed_outer([_curve_polygon(pts, on) for pts, on in _glyf_contours(glyf, name) or []])
+
+
+def _wrong_direction(v, name):
+    """The same answer from the drawn segments, finely sampled: slow, the reference the tests hold the fast path to."""
+    return _reversed_outer([_flatten(list(_segments(c)), 16) for c in _contours(v, name)])
 
 
 def _concentrated(hits, total):

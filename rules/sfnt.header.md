@@ -1,13 +1,13 @@
 ---
 id: sfnt.header
 title: The sfnt header and table directory are well formed
-summary: The file opens, its version tag is known, and its table directory is sorted, inside the file, aligned and without overlaps.
+summary: The version tag is known, and the table directory is sorted, inside the file, aligned and without overlaps.
 category: A
 level: engineer
 severity: high
 action: fix
 applies: TTF and OTF files, including files the font library cannot open.
-related: sfnt.required_tables, sfnt.checksums, external.ots
+related: file.readable, sfnt.required_tables, sfnt.checksums, external.ots
 sources:
   - OpenType spec, font file organization | https://learn.microsoft.com/en-us/typography/opentype/spec/otff
   - OpenType Sanitizer | https://github.com/khaledhosny/ots
@@ -35,7 +35,6 @@ The directory is read from the file itself, not through a font library, so a fil
 6. A table that reaches past the end of the file.
 7. Overlapping tables (medium).
 8. A table that does not start on a 4-byte boundary (low).
-9. A file the font library cannot open although the directory looks fine.
 
 ## When it does not apply
 

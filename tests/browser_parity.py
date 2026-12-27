@@ -45,6 +45,19 @@ async ([rels, level, preset, charsets]) => {
 """
 
 
+SHADOW = ("languagesystem DFLT dflt;\nlanguagesystem latn dflt;\nfeature kern {\n  pos [uni0041 uni0056] [uni0041 uni0056] -50;\n"
+          "  subtable;\n  pos [uni0041 uni0054] [uni0054 uni0059] -30;\n} kern;\n")
+BROKEN_IN_PAGE = """
+async ([rel, level]) => {
+  const buf = (await (await fetch("/" + rel)).arrayBuffer()).slice(0, 400);
+  await window.checker.setTarget([{ path: "Desktop/Cut.ttf", buf }]);
+  const out = await window.checker.runInspection({ attachments: false, level });
+  if (!out) throw new Error(document.querySelector("#insp-state").textContent);
+  return out.issues.issues.map((i) => i.check);
+}
+"""
+
+
 def clean_set(folder):
     fk.family(folder)
     fk.family(folder, name="Test Serif", ext=".otf")
@@ -53,6 +66,8 @@ def clean_set(folder):
              widths={0x301: 0}, extra_glyphs=DIGITS_TF, fea=FEA_CLEAN, mutate=add_legacy_kern,
              flavor="woff2", post_names=False)
     fk.variable(folder)
+    # kerning behind an earlier subtable
+    fk.build(os.path.join(folder, "Desktop", "Shadow-Regular.ttf"), family="Shadow", fea=SHADOW)
     # one broken font, so that findings, symptoms and menus are compared too, not only their absence
     fk.build(os.path.join(folder, "Desktop", "Broken-Regular.ttf"), family="Broken Sans With A Very Long Family Name",
              names={"version": "1.000"}, widths={0xA0: 400}, os2={"fsSelection": 0x40})
@@ -106,6 +121,12 @@ def main():
                     print(f"{level}: {len(res['diffs'])} differences")
                     for d in res["diffs"][:20]:
                         print("  ", d["at"], "| terminal:", d["a"], "| browser:", d["b"])
+            for level in ("designer", "engineer"):
+                found = page.evaluate(BROKEN_IN_PAGE, [rels[0], level])
+                if "file.readable" not in found:
+                    failed = True
+                print(f"{level}: a cut-off file is {'named' if 'file.readable' in found else 'NOT named'} in the browser")
+            page.evaluate(RUN_IN_PAGE, [rels, "engineer", None, None])
             # the workbook is built on request, in the browser
             import base64, io
             import openpyxl

@@ -89,6 +89,24 @@ def _counterclockwise(pen):
     pen.closePath()
 
 
+def _quad_ring(pen, reverse_outer=False):
+    """An O of curves whose counter is nearly as large as the letter: the control points of the inner contour lie
+    outside the outer curve, as in the zero of Volvo Centum TC."""
+    def ellipse(rx, ry, clockwise):
+        k, cx, cy = 0.4142, 300, 350
+        ring = [(rx, 0), (rx, k * ry), (k * rx, ry), (0, ry), (-k * rx, ry), (-rx, k * ry),
+                (-rx, 0), (-rx, -k * ry), (-k * rx, -ry), (0, -ry), (k * rx, -ry), (rx, -k * ry)]
+        ring = [(round(cx + x), round(cy + y)) for x, y in ring]
+        if clockwise:
+            ring = [ring[0]] + ring[:0:-1]
+        pen.moveTo(ring[0])
+        for i in range(0, 12, 3):
+            pen.qCurveTo(ring[i + 1], ring[i + 2], ring[(i + 3) % 12])
+        pen.closePath()
+    ellipse(250, 350, not reverse_outer)
+    ellipse(236, 336, reverse_outer)
+
+
 def _with_spike(pen):
     """A box with a line that goes out and comes back along itself."""
     pen.moveTo((50, 0))
@@ -167,6 +185,12 @@ def _patch_header(folder):
     raw = bytearray(open(path, "rb").read())
     raw[6:8] = b"\x00\x01"
     open(path, "wb").write(raw)
+
+
+def _cut(folder, size):
+    path = os.path.join(folder, "Desktop", "TestSans-Regular.ttf")
+    raw = open(path, "rb").read()
+    open(path, "wb").write(raw[:size])
 
 
 def _no_windows_cmap(font):
@@ -254,6 +278,7 @@ CASES = {
     "vf.interpolation": lambda d: fk.variable(d, statics=False, bold_shapes={0x41: _rotated_start}),
     "vf.vs_static": lambda d: fk.variable(d, static_bold={"widths": {0x41: 620}}),
     # installation
+    "file.readable": lambda d: (one(d), _cut(d, 100))[1],
     "sfnt.header": lambda d: (one(d), _patch_header(d))[1],
     "sfnt.required_tables": lambda d: one(d, mutate=_drop("OS/2")),
     "sfnt.outline_match": lambda d: one(d, mutate=_maxp_cff),
@@ -401,7 +426,7 @@ def test_partial_run_is_marked_everywhere(tmp_path):
     paths = inventory.collect([str(tmp_path)])
     result = run(paths, preset="differences", ots={rel: "ok" for _, rel in paths})
     assert result["scope"]["run"] == 6 and result["scope"]["partial"]
-    assert "Partial run: 6 of 69 checks" in render(result)
+    assert "Partial run: 6 of 70 checks" in render(result)
     assert render_xlsx(result)[:2] == b"PK"
 
 
@@ -722,3 +747,71 @@ def test_known_behaviour_and_what_is_not_verified_are_listed(tmp_path):
     ids = [x["id"] for x in result["external"]]
     assert ids == [f"E-{n:02d}" for n in range(1, len(ids) + 1)]
     assert any("twice" in x["title"] for x in result["external"])
+
+
+@pytest.mark.parametrize("level", ["designer", "engineer"])
+@pytest.mark.parametrize("content,says", [
+    (None, "cannot be read as a font"), (b"", "an empty file"), (b"<!DOCTYPE html><html>404</html>", "a web page"),
+    (b"PK\x03\x04 archive", "a ZIP archive"), (b"\x00\x01\x00\x00", "cannot be read as a font")])
+def test_an_unreadable_file_is_named_at_both_levels(tmp_path, level, content, says):
+    path = one(tmp_path)
+    if content is None:
+        _cut(tmp_path, -200)
+    else:
+        open(path, "wb").write(content)
+    found = [i for i in inspect(tmp_path, level=level)["issues"] if i["check"] == "file.readable"]
+    assert found and says in found[0]["summary"], [i["summary"] for i in found]
+
+
+def test_a_counter_close_to_its_letter_is_not_an_outer_contour(tmp_path):
+    good, bad = tmp_path / "good", tmp_path / "bad"
+    one(good, shapes={0x30: _quad_ring})
+    one(bad, shapes={0x30: lambda pen: _quad_ring(pen, reverse_outer=True)})
+    assert not inspect(good, only=["outline.direction"])["issues"]
+    [issue] = inspect(bad, only=["outline.direction"])["issues"]
+    assert any("U+0030" in g for g in issue["glyphs"])
+
+
+def test_fast_and_exact_contour_direction_agree(tmp_path):
+    from core.checks import outline as o
+    from core.fontview import FontView
+    path = one(tmp_path, shapes={0x30: _quad_ring, 0x4F: _counterclockwise, 0x51: lambda pen: _quad_ring(pen, True)})
+    view = FontView(path, inventory.facts_for([(path, "a.ttf")])[0])
+    glyf = view.font["glyf"]
+    answers = {n: (o._wrong_direction_glyf(glyf, n), o._wrong_direction(view, n)) for n in view.glyph_order}
+    assert all(a == b for a, b in answers.values()), {n: x for n, x in answers.items() if x[0] != x[1]}
+    assert answers["uni004F"][0] and answers["uni0051"][0] and not answers["uni0030"][0]
+
+
+def test_characters_that_are_blank_by_definition_may_be_empty(tmp_path):
+    blank = {0x2800, 0x034F, 0xFE0F, 0x3164}
+    one(tmp_path, chars=W + sorted(blank), empty=blank, widths={0x034F: 0, 0xFE0F: 0})
+    assert not inspect(tmp_path, only=["glyphs.empty_mapped"])["issues"]
+
+
+def kern_font(folder, *subtables):
+    first = "".join(x + "\n" for x in subtables if isinstance(x, str))
+    subtables = [x for x in subtables if not isinstance(x, str)]
+    rules = first + "\n  subtable;\n".join("\n".join(f"  pos [{a}] [{b}] {v};" for a, b, v in pairs) for pairs in subtables)
+    return one(folder, mutate=add_legacy_kern, fea=LANGS + "feature kern {\n" + rules + "\n} kern;\n")
+
+
+A, T, V_, Y = "uni0041", "uni0054", "uni0056", "uni0059"
+
+
+@pytest.mark.parametrize("what,subtables,hidden", [
+    # A is covered by the first subtable, T and Y have no class there: Chrome and CoreText stop at it (measured)
+    ("no class for the second glyph", ([(f"{A} {V_}", f"{A} {V_}", -50)], [(f"{A} {T}", f"{T} {Y}", -30)]), 2),
+    # T has a class in the first subtable (after V), so A + T gets its empty value
+    ("an empty value answers first", ([(A, A, -50), (V_, T, -20)], [(A, T, -30)]), 1),
+    ("the same value answers first", ([(A, T, -30)], [(A, f"{T} {Y}", -30)]), 1),   # only A + Y is lost
+    # a list of single pairs at the start answers first: Volvo Centum TC keeps & + Cyrillic kerned this way
+    ("a pair list named it before", ([(f"{A} {V_}", f"{A} {V_}", -50)], [(f"{A} {T}", f"{T} {Y}", -30)], f"  pos {A} {T} -30;\n  pos {A} {Y} -30;"), 0),
+    ("the pair list says another value", ([(f"{A} {V_}", f"{A} {V_}", -50)], [(f"{A} {T}", f"{T} {Y}", -30)], f"  pos {A} {T} -10;\n  pos {A} {Y} -30;"), 1),
+    ("no shared first glyph", ([(A, T, -30)], [(V_, T, -30)]), 0),
+])
+def test_hidden_kerning_pairs(tmp_path, what, subtables, hidden):
+    kern_font(tmp_path, *subtables)
+    issues = inspect(tmp_path, only=["layout.kern_shadowed"])["issues"]
+    assert [i["measured"].split()[0] for i in issues] == ([str(hidden)] if hidden else []), [i["measured"] for i in issues]
+    assert all(i["action"] == "fix" for i in issues)

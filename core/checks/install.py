@@ -61,24 +61,46 @@ def _glyph_counts(vs):
 
 # ------------------------------------------------------------------ container
 
+NOT_A_FONT = [(b"PK\x03\x04", "a ZIP archive"), (b"%PDF", "a PDF"), (b"\x1f\x8b", "a gzip archive"), (b"ttcf", "a font collection (TTC)"),
+              (b"{", "a JSON or text file")]
+
+
+def _looks_like(path):
+    """What the file is, when its first bytes say so: a download that saved an error page, an archive with a font's name."""
+    with open(path, "rb") as fh:
+        head = fh.read(512)
+    if not head:
+        return "an empty file"
+    text = head.lstrip(b"\xef\xbb\xbf \t\r\n").lower()
+    if text.startswith((b"<!doctype", b"<html", b"<?xml")):
+        return "a web page or XML file, not a font (a failed download?)"
+    return next((what for magic, what in NOT_A_FONT if head.startswith(magic)), None)
+
+
+@check(id="file.readable", category="A", scope="file", raw=True,
+       title="Every file opens as a font",
+       classification="Container / File / Readable",
+       what="the file can be opened and its tables read",
+       basis="A file that cannot be read is left out of every other check, so it must be named first.",
+       fix="Export the font again, or copy it again from the original if it came by mail, download or a sync folder.", severity="high",
+       symptoms=("Windows, macOS: the font does not install or is shown as damaged",))
+def readable(v):
+    if v.ok:
+        return
+    what = _looks_like(v.path)
+    reason = what or str(v.facts.get("error") or "").strip().rstrip(":") or "a table is damaged"
+    yield Hit(key="file cannot be read", measured=reason[:160], expected="a readable font",
+              summary=f"the file cannot be read: it is {what}" if what else f"the file cannot be read as a font ({reason[:100]})")
+
+
 @check(id="sfnt.header", confirm=lambda vs: f"{len(vs)} files; {_span([len(v.facts.get('tables', [])) for v in vs])} tables each; sorted, inside the file, no overlaps", category="A", scope="file", applies=file_sfnt_raw, raw=True,
        title="The sfnt header and table directory are well formed",
        classification="Container / sfnt / Header and table directory",
-       what="the file opens, the version tag is known, tables are sorted, inside the file, aligned and do not overlap",
+       what="the version tag is known, tables are sorted, inside the file, aligned and do not overlap",
        basis="The system finds every table through this directory; a wrong one makes the file unreadable or the tables misread.",
        fix="Rebuild the font with the font compiler instead of editing the file; do not patch tables by hand.", severity="high",
        symptoms=("Windows, macOS: the font does not install or is shown as damaged",))
 def header(v):
-    found = False
-    for hit in _header(v):
-        found = True
-        yield hit
-    if not v.ok and not found:  # the directory looks fine, yet the font library cannot open the file
-        yield Hit(key="file cannot be read", measured=str(v.facts.get("error") or "unreadable")[:120], expected="a readable font",
-                  summary="the file cannot be read as a font: " + (str(v.facts.get("error") or "a table is damaged")[:100]))
-
-
-def _header(v):
     d = directory(v)
     if d is None:
         yield Hit(key="file shorter than the sfnt header", measured="under 12 bytes", expected="a header", summary="the file is too short to be a font")

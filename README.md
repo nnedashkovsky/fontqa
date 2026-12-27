@@ -1,6 +1,6 @@
 # Font QA
 
-Inspection of built fonts in the browser. Drop fonts or a whole delivery folder on the page: it lists what you got, runs 69 checks and writes a report in HTML, xlsx and JSON.
+Inspection of built fonts in the browser. Drop fonts or a whole delivery folder on the page: it lists what you got, runs 70 checks and writes a report in HTML, xlsx and JSON.
 
 **Fonts never leave your machine.** The checks are Python (fontTools) running inside the browser through Pyodide; nothing is uploaded.
 
@@ -27,8 +27,8 @@ A dropped folder keeps its structure, so App / Desktop / Web lines of the same f
 
 Choose a level before the run:
 
-- **Designer** — what concerns the drawing: character set and languages, outlines, metrics and kerning, OpenType features, family tests (25 checks).
-- **Engineer** — everything, including what concerns the file: font tables and names, validators (OTS, Font Bakery), lineages, variable-font tables, release readiness and the menu simulation (all 69 checks). The report also shows how each check measures.
+- **Designer** — what concerns the drawing: character set and languages, outlines, metrics and kerning, OpenType features, family tests (26 checks).
+- **Engineer** — everything, including what concerns the file: font tables and names, validators (OTS, Font Bakery), lineages, variable-font tables, release readiness and the menu simulation (all 70 checks). The report also shows how each check measures.
 
 In the terminal: `./check.sh inspect … --level designer` (the default is `engineer`). The Rules page switches between the two levels.
 

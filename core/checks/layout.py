@@ -4,8 +4,10 @@ The checks read GSUB/GPOS structurally rather than shaping text: which scripts
 are registered, which glyphs no feature can reach, which kerning pairs are
 hidden behind an earlier subtable. The last one is RT's P-04: a class-based
 PairPos subtable (format 2) "matches" every first glyph in its coverage, even
-with a zero value, so a later subtable never sees those first glyphs. HarfBuzz
-and DirectWrite behave the same way.
+with a zero value, so a later subtable never sees those first glyphs. Measured on
+2026-12-27 with one font: Chromium 159, HarfBuzz 11.0.1 and CoreText (macOS) all
+stop there; HarfBuzz 8.3 went on when the second glyph had no class, so an old
+HarfBuzz is no witness that such a pair works.
 """
 
 from collections import defaultdict
@@ -132,50 +134,78 @@ def unreachable(v):
        title="No kerning pairs hidden behind earlier subtables",
        classification="OpenType layout / GPOS kern / Unreachable pairs",
        what="no pair in a PairPos subtable has a first glyph that an earlier class-based subtable of the "
-            "same lookup already covers",
+            "same lookup already covers and answers with another value",
        basis="A format-2 PairPos subtable applies to every first glyph in its coverage (with value 0 if "
              "the class pair is empty), so later subtables never see it.",
        fix="Move the hidden pairs into the first subtable that covers their first glyph, or split coverage "
            "so it does not overlap.", severity="medium",
-       symptoms=("All applications: these pairs are not kerned; a variable font spaces differently from its statics",))
+       symptoms=("Chrome, macOS applications: these pairs are not kerned; a variable font spaces differently from its statics",))
 def kern_shadowed(v):
     if "GPOS" not in v.font:
         return
+    hidden, firsts = _hidden_pairs(v)
+    if hidden:
+        yield Hit(key="kerning pairs hidden by earlier subtables", measured=f"{hidden} pairs after {len(firsts)} first glyphs",
+                  expected="0", glyphs=[glyph_label(v, g) for g in sorted(firsts)],
+                  summary=f"{hidden} kerning pair{'s' if hidden != 1 else ''} never apply (first glyphs covered by an earlier subtable)")
+
+
+def _value(record):
+    """A pair value to compare: its numbers, and whether it varies along the axes."""
+    if record is None:
+        return (0, 0, 0, 0, False)
+    return tuple(getattr(record, a, 0) or 0 for a in ("XPlacement", "YPlacement", "XAdvance", "YAdvance")) + (
+        any(getattr(record, a, None) is not None for a in ("XPlaDevice", "YPlaDevice", "XAdvDevice", "YAdvDevice")),)
+
+
+def _hidden_pairs(v):
+    """(number of pairs, first glyphs) that an earlier subtable answers with another value than the one written later.
+
+    The first answer wins: a pair list (format 1) answers for the pairs it names, a class subtable (format 2) for every
+    second glyph. A pair that gets the same value earlier is kerned as drawn: exporters put such pairs into the list at
+    the start precisely because a class subtable would hide them.
+    """
     order = v.font.getGlyphOrder()
     hidden, firsts = 0, set()
     for ltype, subs in _lookups(v.font["GPOS"].table):
         if ltype != 2:
             continue
-        covered = set()
+        listed = defaultdict(dict)  # first glyph -> {second glyph: value} of the pair lists so far
+        rows = {}                   # first glyph -> (values, classes) of the first class subtable that covers it: it ends the search
+
+        def compare(g, seconds, want):
+            nonlocal hidden
+            values, classes = rows[g]
+            n = sum(1 for second in seconds if listed[g].get(second, values[classes.get(second, 0)]) != want)
+            hidden += n
+            if n:
+                firsts.add(g)
+
         for st in subs:
             cov = st.Coverage.glyphs
             if st.Format == 1:
                 for g, ps in zip(cov, st.PairSet):
-                    if g in covered:
-                        n = sum(1 for r in ps.PairValueRecord if _nonzero(r.Value1) or _nonzero(getattr(r, "Value2", None)))
-                        if n:
-                            hidden += n
-                            firsts.add(g)
+                    for r in ps.PairValueRecord:
+                        if g in rows:
+                            if _nonzero(r.Value1) or _nonzero(getattr(r, "Value2", None)):
+                                compare(g, (r.SecondGlyph,), _value(r.Value1))
+                        else:
+                            listed[g].setdefault(r.SecondGlyph, _value(r.Value1))
             elif st.Format == 2:
-                shadow = [g for g in cov if g in covered]
+                cd1, cd2 = st.ClassDef1.classDefs, st.ClassDef2.classDefs
+                shadow = [g for g in cov if g in rows]
                 if shadow:
-                    cd1, cd2 = st.ClassDef1.classDefs, st.ClassDef2.classDefs
-                    class2_size = defaultdict(int)
+                    members = defaultdict(list)
                     for g in order:
-                        class2_size[cd2.get(g, 0)] += 1
+                        members[cd2.get(g, 0)].append(g)
                     for g in shadow:
-                        row = st.Class1Record[cd1.get(g, 0)]
-                        n = sum(class2_size[c2] for c2, rec in enumerate(row.Class2Record)
-                                if _nonzero(rec.Value1) or _nonzero(getattr(rec, "Value2", None)))
-                        if n:
-                            hidden += n
-                            firsts.add(g)
-                # only class-based subtables shadow: format 1 falls through when the pair is absent
-                covered.update(cov)
-    if hidden:
-        yield Hit(key="kerning pairs hidden by earlier subtables", measured=f"{hidden} pairs after {len(firsts)} first glyphs",
-                  expected="0", glyphs=[glyph_label(v, g) for g in sorted(firsts)],
-                  summary=f"{hidden} kerning pairs never apply (first glyphs covered by an earlier subtable)")
+                        for c2, rec in enumerate(st.Class1Record[cd1.get(g, 0)].Class2Record):
+                            if _nonzero(rec.Value1) or _nonzero(getattr(rec, "Value2", None)):
+                                compare(g, members[c2], _value(rec.Value1))
+                for g in cov:
+                    if g not in rows:
+                        rows[g] = ([_value(rec.Value1) for rec in st.Class1Record[cd1.get(g, 0)].Class2Record], cd2)
+    return hidden, firsts
 
 
 def _nonzero(value):

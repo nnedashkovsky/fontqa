@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.11.2 — 2026-12-27
+
+Rules that were wrong, found by running 20 installed families and the fonts RT inspected.
+
+- `outline.direction` reported a correct zero (Volvo Centum TC App Dark Display): the fast path measured the control points, which lie outside the curve. It now uses points on the curve. On ten TrueType fonts it gives the answer of the exact path for every glyph compared, and on Volvo Centum TC it names exactly RT's two glyphs, U+3001 and U+FF64.
+- `layout.kern_shadowed` reported 12 pairs of the Volvo Centum TC variable font that Chrome and macOS do kern. It ignored the pair list at the start of the lookup, which answers before the class subtables. A pair that already gets the same value earlier is no longer reported; the rest stands (measured in Chromium 159 and CoreText; only the old HarfBuzz 8.3 applies hidden pairs).
+- New check `file.readable` (70 in all, 26 at the Designer level): a file that does not open is named at both levels, and the finding says when it is an empty file, a web page, a ZIP or a PDF. In 0.9.0 this was fixed only for the Engineer level.
+- `glyphs.empty_mapped` no longer reports characters that are blank by definition: U+034F, U+2800, Hangul fillers, variation selectors.
+- Publishing: six deployments failed in November and the site stayed at 0.9.0 until 27 December. The deployment is a job of its own with a second attempt, and `tests/live_version.py` compares the live site with the checkout afterwards.
+
 ## 0.11.1 — 2026-11-30
 
 - Coverage: **Hong Kong: HKSCS (current, 5 033)** from the official CCLI list (Digital Policy Office, data.gov.hk; it contains 㗩 U+35E9, which RT's P-02 flagged) and **Big5 as browsers read it (WHATWG)** from the Encoding Standard's index. Only code points are stored. `scripts/add_cjk_charsets.py <folder>` rebuilds them from `HKSCS2016.json` and `index-big5.txt`.

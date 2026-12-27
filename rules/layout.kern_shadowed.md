@@ -26,8 +26,10 @@ It also explains a confusing symptom: a variable font and its statics, built fro
 
 1. Kerning lookups (GPOS type 2) are read subtable by subtable.
 2. For each class-kerning subtable (format 2), its first glyphs are remembered. A glyph-pair subtable (format 1) does not hide anything: when a pair is not in it, the engine moves on.
-3. Any later pair whose first glyph is already covered by an earlier class subtable, and which has a non-zero value, is counted as hidden.
+3. Any later pair whose first glyph is already covered by an earlier class subtable, and which has a non-zero value, is counted as hidden, unless the pair already gets the same value earlier, from that subtable or from a pair list before it: then it is kerned as intended. Export tools put such pairs into a list at the start for exactly this reason.
 4. The finding shows the number of hidden pairs and their first glyphs.
+
+The behaviour was measured on 27 December 2026 with a test font: Chromium 159 and macOS (CoreText) stop at the first class subtable and do not kern such a pair. HarfBuzz 8.3, an older version still found in tools, does kern it when the second glyph has no class there, so a preview in such a tool can look right while the browser does not.
 
 ## When it does not apply
 

@@ -25,7 +25,7 @@ This happens with placeholder glyphs that were created and never drawn, or with 
 ## How it is checked
 
 - Every encoded glyph is checked once (a glyph used for several characters counts once).
-- Characters that are expected to be empty are skipped: spaces, line and paragraph separators, control and format characters (Unicode categories Zs, Zl, Zp, Cc, Cf).
+- Characters that are expected to be empty are skipped: spaces, line and paragraph separators, control and format characters (Unicode categories Zs, Zl, Zp, Cc, Cf), and characters that are invisible by definition: the combining grapheme joiner U+034F, Hangul fillers, variation selectors, the blank Braille pattern U+2800.
 - A glyph with no outline and no components is reported.
 
 ## When it does not apply
