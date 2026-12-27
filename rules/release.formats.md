@@ -30,7 +30,7 @@ The result is **Confirm**: a delivery can be desktop-only or web-only by agreeme
 
 ## When it does not apply
 
-Always applies to a delivery.
+The check runs on a **delivery**: files in App, Desktop or Web folders, or desktop and web formats together. A font or two dropped on the page while they are being drawn is not a delivery, and the check is listed as not applicable.
 
 ## How to fix
 

@@ -6,9 +6,9 @@ inspection once in the terminal and once in headless Chromium (the page
 exactly as GitHub Pages serves it, Pyodide included) at both levels, and
 compares the two issues.json with the tool's own `compare`.
 
-    python tests/browser_parity.py
+    python tests/browser_parity.py [chromium | webkit | firefox]
 
-Needs `pip install playwright` and `playwright install chromium`, and network
+Needs `pip install playwright` and `playwright install chromium` (or the other engine), and network
 access for the Pyodide and HarfBuzz CDNs.
 """
 
@@ -97,7 +97,7 @@ def main():
         server = serve(site)
         url = f"http://127.0.0.1:{server.server_address[1]}/web/"
         with sync_playwright() as pw:
-            browser = pw.chromium.launch()
+            browser = getattr(pw, sys.argv[1] if len(sys.argv) > 1 else "chromium").launch()
             page = browser.new_page()
             page.on("pageerror", lambda err: print("page error:", err))
             page.goto(url)

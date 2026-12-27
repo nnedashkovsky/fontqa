@@ -18,13 +18,16 @@ A glyph is reachable if the user can get it on screen: it has a Unicode value, o
 
 ## Why it matters
 
-An unreachable glyph is drawn, exported, paid for — and nobody can use it. Almost always it is a forgotten feature: small caps drawn but no `smcp`, a stylistic alternate with no `ss01`, tabular figures with no `tnum`. Customers buy the font for its alternates and do not find them.
+An unreachable glyph is drawn, exported, paid for — and nobody can use it. When the name has a feature suffix, it is a forgotten feature: small caps drawn but no `smcp`, a stylistic alternate with no `ss01`, tabular figures with no `tnum`. Customers buy the font for its alternates and do not find them.
 
 ## How it is checked
 
 1. Starting from every character of the font, the check follows every OpenType substitution of every feature, and every component, and collects all glyphs it can reach.
 2. Glyphs left over are reported, except technical ones (`.notdef`, `.null`, `CR`…).
-3. For each leftover glyph, the name suffix suggests the missing feature: `.sc` → smcp/c2sc, `.tf` → tnum, `.osf` → onum, `.ss01` → ssXX, `.alt` → salt/aalt, and so on.
+3. The leftovers are sorted by their name suffix:
+   - a feature suffix (`.sc`, `.tab`, `.ss01`, `.case`…) that **no** reachable glyph has, on two glyphs or more: the feature was forgotten → **Fix**;
+   - a suffix whose feature works for other glyphs, a single glyph, or `.alt`, which promises no particular feature → **Confirm**, low;
+   - no feature suffix (`mu1`, `f_f.old`, spare components) → **Harmless**: nobody will miss it, it only adds bytes.
 
 ## When it does not apply
 

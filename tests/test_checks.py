@@ -224,6 +224,7 @@ CASES = {
     "charset.family_same": lambda d: fk.family(d, per_style={"Bold": {"chars": [c for c in W if c != 0x20AC]}}),
     "charset.store_minimum": lambda d: one(d, chars=[c for c in W if c != 0x20AC]),
     # a Windows-1252 font lacks ő ű: Hungarian is one step away
+    "charset.nearly_complete": lambda d: one(d, chars=sorted(set(fk.western()) - {0xB5})),
     "charset.required": lambda d: (one(d), {"charsets": {"House Latin": {0x41, 0x20AC, 0x100}}})[1],
     "charset.languages_almost": lambda d: one(d),
     "glyphs.empty_mapped": lambda d: one(d, empty={0x41}),
@@ -332,7 +333,8 @@ def clean(tmp_path_factory):
 
 # Harmless by definition and unavoidable in a font built by fontTools: HVAR has no side-bearing maps.
 # The language hint is true of any Latin font that is not complete (here: Windows-1252 lacks ő ű).
-ALLOWED_ON_CLEAN = {("names.full_name_matches", "full name differs in case, spacing or Regular"),
+ALLOWED_ON_CLEAN = {("charset.nearly_complete", "sets short of a few characters"),  # Windows-1252 is almost Adobe Latin 1
+                    ("names.full_name_matches", "full name differs in case, spacing or Regular"),
                     ("vf.var_tables", "HVAR without side-bearing maps"),
                     ("charset.languages_almost", "languages one step away")}
 NEED_INPUT = {"external.fontbakery", "release.font_json", "charset.languages_almost", "charset.required"}
@@ -426,7 +428,7 @@ def test_partial_run_is_marked_everywhere(tmp_path):
     paths = inventory.collect([str(tmp_path)])
     result = run(paths, preset="differences", ots={rel: "ok" for _, rel in paths})
     assert result["scope"]["run"] == 6 and result["scope"]["partial"]
-    assert "Partial run: 6 of 70 checks" in render(result)
+    assert "Partial run: 6 of 71 checks" in render(result)
     assert render_xlsx(result)[:2] == b"PK"
 
 

@@ -31,6 +31,24 @@ jobs:
       - run: python -m playwright install --with-deps chromium
       - run: python tests/browser_parity.py
 
+  # The page in the engines of Safari and Firefox. Reported, not required: the deployment does not wait for it.
+  other-browsers:
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [webkit, firefox]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - run: pip install -r requirements-dev.txt
+      - run: python -m playwright install --with-deps ${{ matrix.browser }}
+      - run: python tests/browser_parity.py ${{ matrix.browser }}
+
   build:
     needs: test
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'

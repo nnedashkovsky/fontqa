@@ -4,8 +4,8 @@ title: Family-wide name fields agree
 summary: Within one family and line, the family name, version, vendor, copyright, trademark, manufacturer, designer, license and URLs are the same in every style.
 category: F
 level: engineer
-severity: medium
-action: fix
+severity: low
+action: confirm
 applies: Each family, per line (App, Desktop, Web) and separately for static and variable fonts.
 related: names.version, names.unique
 sources:
@@ -39,7 +39,7 @@ Users notice it as a font manager that shows two versions of one family, or a li
 
 1. Fonts are grouped into families: the same family name, the same line (App, Desktop, Web), static and variable separately.
 2. For each field, the values of all styles in the group are collected.
-3. If there is more than one value, the most common one is taken as the expected value, and the styles with other values are listed.
+3. If there is more than one value, the most common one is taken as the expected value, and the styles with other values are listed. The result is **Confirm**: the text looks the same, but it is worth knowing why the styles differ.
 
 ## When it does not apply
 

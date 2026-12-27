@@ -10,10 +10,10 @@ import os
 import re
 from collections import defaultdict
 
-from . import Hit, check, families, files_of, installable
+from . import Hit, check, delivery, families, files_of, installable
 
 
-@check(id="release.formats", category="R", scope="package",
+@check(id="release.formats", category="R", scope="package", context=delivery,
        title="Formats for desktop and web",
        classification="Release / Formats / Desktop and web",
        what="each family ships an OTF or TTF and a WOFF2",
@@ -41,7 +41,7 @@ def formats(views, ctx=None):
                       summary=f"{fam}: no {' and no '.join(missing)}")
 
 
-@check(id="release.file_names", category="R", scope="file", applies=installable,
+@check(id="release.file_names", category="R", scope="file", applies=installable, context=delivery,
        title="File name matches the PostScript name",
        classification="Release / Names / File names",
        what="the file name (without extension) equals name ID 6",
@@ -67,7 +67,7 @@ def passport(group):
     copyright_missing = [v for v in group if installable(v) and not v.names.get("0")]
     if copyright_missing:
         yield Hit(key="ID 0 (copyright) empty", files=files_of(copyright_missing), measured="empty",
-                  expected="copyright notice", summary="name ID 0 (copyright) is empty", action="fix", severity="medium")
+                  expected="copyright notice", summary="name ID 0 (copyright) is empty", severity="medium")
     labels = {"8": "manufacturer", "9": "designer", "11": "vendor URL", "12": "designer URL",
               "13": "license", "14": "license URL"}
     by_missing = {}

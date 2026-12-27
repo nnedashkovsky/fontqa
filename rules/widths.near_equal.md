@@ -4,8 +4,8 @@ title: Widths that should match across styles differ by a unit or two
 summary: A glyph that has the same width in most styles is not 1–2 units off in a few of them.
 category: C
 level: designer
-severity: medium
-action: fix
+severity: low
+action: confirm
 applies: Static fonts of a family with three styles or more; upright and italic styles are compared separately.
 related: glyphs.tabular, charset.family_same
 ---
@@ -26,6 +26,8 @@ Bigger differences are left alone: a letter that is 20 units wider in Bold is de
 2. For every glyph present in all of them, the widths are compared. If the spread is more than 2 units, the glyph is skipped as designed.
 3. The expected width is the most common one; on a tie, the rounder number (1000 rather than 1001). It must appear in at least 40% of the styles.
 4. The styles where the width differs are listed per glyph.
+
+The result is **Confirm**: a unit is not visible, but it tells that a width was touched by accident.
 
 ## When it does not apply
 

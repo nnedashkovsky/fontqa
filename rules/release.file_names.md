@@ -26,6 +26,8 @@ For each installable font, the file name without extension is compared with name
 
 ## When it does not apply
 
+The check runs on a **delivery**: files in App, Desktop or Web folders, or desktop and web formats together. A font or two dropped on the page while they are being drawn is not a delivery, and the check is listed as not applicable.
+
 Web fonts — their file names are often chosen for the website.
 
 ## How to fix

@@ -5,9 +5,9 @@ Source-level checks (fractional coordinates, nodes on extremes) usually run on
 per distinct glyf/CFF table and look at a glyph's own contours only: a
 component's outlines are checked in the component glyph itself.
 
-Extrema tolerance is 0.5 unit for cubic CFF outlines. TrueType
-quadratics converted from cubics bulge by a fraction of a unit between implied
-on-curve points, so 1 unit is used there; only real missing extremes show.
+The extrema tolerance follows the em (0.2 %): below that the bulge is smaller than
+anything a screen or a printer shows, and conversion to quadratics makes such bulges
+by itself.
 """
 
 import math
@@ -108,7 +108,7 @@ def _extremum_overshoot(kind, pts):
             "(TrueType: no point repeated on its contour)",
        basis="Node hygiene: rasterizers and hinting tools may mis-handle degenerate segments "
              "(usually harmless).",
-       fix="Delete the duplicate nodes in the source.", severity="low")
+       fix="Delete the duplicate nodes in the source.", severity="low", action="confirm")
 def zero_length(v):
     hits = []
     glyf = v.font["glyf"] if v.facts.get("outline") == "glyf" else None
@@ -154,13 +154,14 @@ def _zero_pen(v, name):
        title="Nodes on extremes",
        classification="Outlines / Hygiene / Extremes inside curves",
        what="no curve leaves the range of its end nodes horizontally or vertically by more than the "
-            "tolerance (0.5 unit for CFF, 1 unit for TrueType)",
+            "tolerance (0.2 % of the em: 2 units of 1000, 4 of 2048)",
        basis="Horizontal and vertical extremes belong on nodes, in italics too; hinting, "
              "bounding boxes and overlap removal rely on it. Ornaments may skip them on purpose, "
              "and some foundries put italic nodes on slanted extremes — those glyphs are marked.",
        fix="Add nodes at the extremes in the source (Extremes: Balanced or Exact).", severity="low", action="confirm")
 def extrema(v):
-    tol = 1.0 if v.facts.get("outline") == "glyf" else 0.5
+    upm = v.facts["metrics"]["upm"]
+    tol, large = max(1.0, upm * 0.002), upm * 0.01
     k = math.tan(math.radians(v.style.get("italic_angle") or 0))
     hits, slanted_only = [], 0
     for name in v.glyph_order:
@@ -176,19 +177,21 @@ def extrema(v):
                 if k:  # the same segment with the italic slant removed
                     worst_slanted = max(worst_slanted, _extremum_overshoot(kind, tuple((x + y * k, y) for x, y in seg)))
         if count:
-            mark = ""
-            if k and worst_slanted <= tol:
+            if k and worst_slanted <= tol:  # nodes on slanted extremes: a way of drawing italics, not a slip
                 slanted_only += 1
-                mark = " — nodes on slanted extremes"
-            hits.append((worst, f"{glyph_label(v, name)}: {count} × up to {worst:.1f}{mark}"))
-    if hits:
-        hits.sort(reverse=True)
-        big = sum(1 for w, _ in hits if w >= 10)
-        note = f"; {slanted_only} with nodes on slanted extremes" if slanted_only else ""
-        yield Hit(key="extremes inside curves", measured=f"{len(hits)} glyphs ({big} by 10+ units{note})",
-                  expected=f"overshoot ≤ {tol}", glyphs=[h for _, h in hits],
-                  summary=f"{len(hits)} glyphs have extremes inside curves, {big} of them by 10 units or more",
-                  severity="medium" if big else None)
+            else:
+                hits.append((worst, f"{glyph_label(v, name)}: {count} × up to {worst:.1f}"))
+    if not hits:
+        return
+    hits.sort(reverse=True)
+    big = sum(1 for w, _ in hits if w >= large)
+    note = f"; {slanted_only} more have nodes on slanted extremes" if slanted_only else ""
+    texture = _concentrated(hits, len(v.glyph_order))
+    yield Hit(key="extremes inside curves", measured=f"{len(hits)} glyphs ({big} by {large:g}+ units{note})",
+              expected=f"overshoot ≤ {tol:g}", glyphs=[h for _, h in hits], action="ok" if texture else None,
+              summary=f"{len(hits)} glyphs have extremes inside curves" + (", the font is drawn that way" if texture else
+                      f", {big} of them by {large:g} units or more" if big else ""),
+              severity="medium" if big and not texture else None)
 
 
 @check(id="outline.fractional", category="C", scope="outline", applies=lambda v: v.facts.get("outline") in ("CFF", "CFF2"),
@@ -197,7 +200,7 @@ def extrema(v):
        what="CFF charstrings contain only whole-unit coordinates",
        basis="Fractional points come from scaling or interpolation and round differently per app; "
              "TrueType rounds at export, CFF keeps them.",
-       fix="Round coordinates in the source (Round Coordinates and Metrics) and export again.", severity="low")
+       fix="Round coordinates in the source (Round Coordinates and Metrics) and export again.", severity="low", action="confirm")
 def fractional(v):
     hits = []
     for name in v.glyph_order:

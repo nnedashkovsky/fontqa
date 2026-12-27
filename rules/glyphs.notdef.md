@@ -22,8 +22,8 @@ Glyph 0 is what apps show when the text asks for a character the font does not h
 
 ## How it is checked
 
-1. The first name in the glyph order must be `.notdef`. Otherwise → **medium**.
-2. If it is, it must have an outline. An empty `.notdef` → **low**.
+1. The first name in the glyph order must be `.notdef`. Otherwise → **medium**. Fonts without glyph names (`glyph0`) pass.
+2. If it is, it must have an outline. An empty `.notdef` → **Confirm**, low: a missing character then shows as nothing.
 
 ## When it does not apply
 

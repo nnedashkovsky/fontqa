@@ -5,7 +5,7 @@ summary: A font whose main script is not Latin has a meta table that lists its d
 category: A
 level: engineer
 severity: low
-action: fix
+action: confirm
 applies: Installable fonts whose main script is Chinese, Japanese, Korean, Arabic, Cyrillic, Greek, Hebrew, Thai or Devanagari.
 related: names.localized
 sources:
@@ -25,7 +25,9 @@ Windows Settings → Fonts, macOS and font pickers use `meta` to choose the prev
 1. Characters of the font are counted by script, ignoring common characters (punctuation, digits) and combining marks.
 2. The script with the most characters is the main script.
 3. If it is one of Hani, Hira/Kana, Hang, Arab, Cyrl, Grek, Hebr, Thai or Deva and there is no `meta` table, the check reports it, with the expected language tag (`zh-Hans`, `ja`, `ko`, `ar`, `ru`, `el`, `he`, `th`, `hi`).
-4. If Latin is still 25% or more of the characters, the font is treated as multi-script and the result is **Confirm** rather than Fix: the preview language is then a choice, not a defect.
+4. If Latin is still 25% or more of the characters, the font is treated as multi-script, and Latin is named among the expected tags.
+
+The result is **Confirm**: only the preview in the system settings depends on it.
 
 ## When it does not apply
 

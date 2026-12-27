@@ -65,6 +65,7 @@ class Check:
     applies: Optional[Callable] = None
     profiles: tuple = ("release",)
     requires: tuple = ()             # context inputs without which the check is "not performed"
+    context: Optional[Callable] = None  # all FontViews -> whether the question makes sense for this set of files at all
     raw: bool = False                # reads the file's bytes only, so it also runs on a file the font library cannot open
     confirm: Optional[Callable] = None  # list of FontViews that passed -> one line of what was measured (facts only)
 
@@ -82,7 +83,7 @@ DESIGNER = frozenset({
     # a file that does not open concerns everyone
     "file.readable",
     # character set and family
-    "charset.family_same", "charset.store_minimum", "charset.required", "charset.languages_almost", "glyphs.empty_mapped", "glyphs.notdef",
+    "charset.family_same", "charset.store_minimum", "charset.required", "charset.nearly_complete", "charset.languages_almost", "glyphs.empty_mapped", "glyphs.notdef",
     # outlines
     "outline.extrema", "outline.zero_length", "outline.fractional", "outline.direction", "outline.overlap_leftovers",
     # metrics
@@ -163,6 +164,13 @@ def installable(v):
 
 def sfnt(v):
     return v.fmt in ("OTF", "TTF", "WOFF", "WOFF2")
+
+
+def delivery(views):
+    """A set of files prepared to be handed over (App/Desktop/Web folders, or desktop and web formats side by side),
+    as opposed to a font or two dropped on the page while they are being drawn."""
+    web = [v for v in views if v.fmt in ("WOFF", "WOFF2")]
+    return any(v.lineage in ("App", "Desktop") for v in views) or bool(web and len(web) < len(views))
 
 
 def static(v):

@@ -124,7 +124,10 @@ def ribbi(v):
         wrong.append("macStyle Bold")
     if ("Italic" in mac) != italic:
         wrong.append("macStyle Italic")
-    if id2 in RIBBI and wrong:
+    if wrong == ["fsSelection REGULAR"] and id2 == "Regular":  # nothing is linked wrongly, the style just says nothing about itself
+        yield Hit(key="REGULAR bit not set", measured="no style bit set (ID 2 “Regular”)", expected="fsSelection REGULAR",
+                  action="confirm", severity="low", summary="fsSelection REGULAR is not set on a Regular style")
+    elif id2 in RIBBI and wrong:
         yield Hit(key="style bits disagree with name ID 2", measured=", ".join(wrong) + f" (ID 2 {_quote(id2)})",
                   expected="bits match ID 2", summary="style bits disagree with name ID 2: " + ", ".join(wrong))
 
@@ -136,7 +139,7 @@ def ribbi(v):
             "and the WWS bit is clear",
        basis="OpenType spec, name IDs 21/22 and fsSelection bit 8.",
        fix="Add IDs 21/22 (family with the extra words, style with weight/width/slope only); clear fsSelection WWS.",
-       severity="low", symptoms=("Windows font dialogs: the family splits into extra rows",))
+       severity="low", action="confirm", symptoms=("Windows font dialogs: the family splits into extra rows",))
 def wws(v):
     style = v.names.get("17") or v.names.get("2") or ""
     extra = non_wws_words(style)
@@ -146,8 +149,7 @@ def wws(v):
                   expected="IDs 21/22 present", summary=f"style {_quote(style)} has non-WWS words but no IDs 21/22")
     if extra and "WWS" in sel:
         yield Hit(key="WWS bit set on a non-WWS style", measured="fsSelection WWS set",
-                  expected="WWS clear", summary="fsSelection WWS is set although the style has non-WWS words",
-                  severity="medium")
+                  expected="WWS clear", summary="fsSelection WWS is set although the style has non-WWS words")
 
 
 @check(id="names.localized", category="A", scope="file", applies=installable,
@@ -322,7 +324,7 @@ def full_name(v):
        classification="Names / Version / ID 5 vs head",
        what="ID 5 starts with 'Version X.YYY' equal to head.fontRevision",
        basis="OpenType spec, name ID 5; installers compare head.fontRevision, people read ID 5.",
-       fix="Set both from the same version number at export.", severity="low")
+       fix="Set both from the same version number at export.", severity="low", action="confirm")
 def version(v):
     id5 = v.names.get("5") or ""
     m = re.match(r"Version (\d+)\.(\d+)", id5)
@@ -358,7 +360,7 @@ def mac_mirror(v):
             "designer, license and URLs are identical",
        basis="These fields describe the family, not the style; differences usually mean a style was exported "
              "from an older source.",
-       fix="Export every style from the same source state.", severity="medium")
+       fix="Export every style from the same source state.", severity="low", action="confirm")
 def family_consistent(group):
     if len(group) < 2:
         return
@@ -391,7 +393,7 @@ PRIMARY_LANG = {"Hani": "zh-Hans", "Hira": "ja", "Kana": "ja", "Hang": "ko", "Ar
        what="a font whose main script is not Latin has a meta table with dlng/slng",
        basis="Windows Settings and macOS pick preview text and language matching from meta dlng/slng; "
              "without it a CJK or Cyrillic font is previewed in English.",
-       fix="Add a meta table with dlng and slng for the scripts the font is designed for.", severity="low",
+       fix="Add a meta table with dlng and slng for the scripts the font is designed for.", severity="low", action="confirm",
        symptoms=("Windows Settings > Fonts: the preview shows English text instead of the font's own script",))
 def meta(v):
     scripts = {k: n for k, n in v.facts["glyphs"]["scripts"].items() if k not in ("Zyyy", "Zinh", "Zzzz")}
@@ -403,4 +405,4 @@ def meta(v):
         multi = latin_share >= 0.25  # a multi-script family: the preview language is a choice, not a defect
         yield Hit(key="no meta table", measured=f"main script {main} ({scripts[main]} characters), Latin {latin_share:.0%}, no meta",
                   expected=f"meta dlng/slng ({PRIMARY_LANG[main]}" + (", Latn)" if multi else ")"),
-                  summary=f"no meta table although the main script is {main}", action="confirm" if multi else None)
+                  summary=f"no meta table although the main script is {main}")

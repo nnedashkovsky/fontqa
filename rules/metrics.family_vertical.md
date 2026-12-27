@@ -1,7 +1,7 @@
 ---
 id: metrics.family_vertical
 title: Vertical metrics are the same across the family
-summary: Every style of a family has the same UPM, line metrics (hhea, typo, win), USE_TYPO_METRICS setting and underline.
+summary: Every style of a family gives the same line on macOS and on Windows.
 category: F
 level: designer
 severity: medium
@@ -28,13 +28,14 @@ All styles of a family share one set of vertical metrics:
 
 Line spacing is calculated from these numbers. If Bold has a different ascender than Regular, then a paragraph where one word is bold gets a **taller line** around that word: lines jump. The same happens when a heading in one style and text in another must share a baseline grid.
 
-Different underline values make the underline jump up and down between styles in one line (severity **low**).
-
 ## How it is checked
 
+The check compares the **line each system builds**, not the raw numbers:
+
 1. Fonts are grouped into families: the same family name, the same line (App, Desktop, Web), static and variable apart.
-2. For each set of values above, the values of all styles are compared.
-3. If they differ, the most common value is taken as expected, and the styles with other values are listed.
+2. For macOS the line comes from `hhea`; for Windows from the typo metrics when USE_TYPO_METRICS is on, otherwise from the win metrics. Two values are compared, in parts of the em: the ascent and the full line height.
+3. A style that differs by more than 0.5 % of the em is reported: **Fix**, one finding per system.
+4. Values that differ without moving the line (numbers no system reads with the current settings, a unit or two, the underline) give one **Harmless** finding.
 
 ## When it does not apply
 

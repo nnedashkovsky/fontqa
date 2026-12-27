@@ -4,8 +4,8 @@ title: Combining marks are positioned
 summary: A font that has combining accents has a mark feature that places them on their letters.
 category: D
 level: designer
-severity: medium
-action: fix
+severity: low
+action: confirm
 applies: Fonts that encode combining marks (U+0300–U+036F).
 related: glyphs.mark_widths
 sources:
@@ -18,11 +18,11 @@ If the font has combining accents (the characters U+0300–U+036F: combining acu
 
 ## Why it matters
 
-Many texts write accented letters as two characters: a base letter followed by a combining accent. Vietnamese is typed this way; text from databases, macOS file names and some web content is stored this way (Unicode decomposed form). Without `mark`, the accent is not attached: it sits wherever its own outline puts it — usually floating at a fixed height, off-centre on narrow letters, colliding with capitals.
+Many texts write accented letters as two characters: a base letter followed by a combining accent. Vietnamese is typed this way; text from databases, macOS file names and some web content is stored this way (Unicode decomposed form). When the font has the finished letter (é), the program puts it in place of the pair, so most European text looks right anyway. For the rest, without `mark` the accent sits wherever its own outline puts it — usually floating at a fixed height, off-centre on narrow letters, colliding with capitals.
 
 ## How it is checked
 
-The font's characters are searched for combining marks in the range U+0300–U+036F. If there is at least one and GPOS has no `mark` feature, the font is reported.
+The font's characters are searched for combining marks in the range U+0300–U+036F. If there is at least one and GPOS has no `mark` feature, the font is reported: **Confirm** with five marks or more (medium), **Harmless** with fewer, since one or two marks are usually there for a component, not for typing.
 
 ## When it does not apply
 

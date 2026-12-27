@@ -5,7 +5,7 @@ summary: The Unicode range bits in OS/2 (ulUnicodeRange) say which blocks the fo
 category: F
 level: engineer
 severity: low
-action: confirm
+action: ok
 applies: All fonts.
 related: os2.codepage_ranges
 sources:
@@ -20,7 +20,7 @@ sources:
 
 Windows and Office use these bits to decide whether a font can show a piece of text, and to choose fallback fonts. A bit that is off for a block the font covers can make Office pick another font for that text; a bit that is on for a block the font does not cover can make the system choose this font and then show missing characters.
 
-The result is **Confirm**: some clients ask for certain bits to be off on purpose.
+In practice programs look at the characters themselves first, so a difference is **Harmless**. Some clients ask for certain bits to be off on purpose.
 
 ## How it is checked
 

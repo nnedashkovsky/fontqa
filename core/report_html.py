@@ -57,16 +57,18 @@ def render(r, extra="", attachments=()):
     issues = r["issues"]
     cats = r["categories"]
     level = r.get("level") or "engineer"
+    tr = s["by_track"]
+    main = {a: sum(t[a] for k, t in tr.items() if k != "release") for a in ACTION_LABEL}  # release details are counted apart
     parts = [levels.head(HEAD.replace("{{title}}", e(r["title"] or "Inspection")), level)]
     parts.append(f"""<div class="wrap">
 <header>
   <div><div class="kicker">Inspection report</div><h1>{e(r['title'] or 'Fonts')}</h1>
   <div class="sub">{e(r['date'])} · {e(levels.name(level))} level{(" · " + e(scope_text(r))) if scope_text(r) else ""} · {r['inventory']['files']} files · Font QA core {e(r['environment']['core'])}</div></div>
   <div class="tally">
-    <div><div class="v fix">{s['by_action']['fix']}</div><div class="k">fix</div></div>
-    <div><div class="v confirm">{s['by_action']['confirm']}</div><div class="k">confirm</div></div>
-    <div><div class="v">{s['by_action']['ok']}</div><div class="k">harmless</div></div>
-    <div><div class="v">{s['symptoms']}</div><div class="k">predicted symptoms</div></div>
+    <div><div class="v fix">{main['fix']}</div><div class="k">fix</div></div>
+    <div><div class="v confirm">{main['confirm']}</div><div class="k">confirm</div></div>
+    <div><div class="v">{main['ok']}</div><div class="k">harmless</div></div>
+    <div><div class="v">{sum(tr['release'][a] for a in ACTION_LABEL)}</div><div class="k">release details</div></div>
     <div class="ctl"><button class="theme" id="theme">auto</button></div>
   </div>
 </header>""" + levels.panel(level, interactive=False) + (
@@ -75,6 +77,11 @@ def render(r, extra="", attachments=()):
         if level == "designer" else "") + (
         f'<p class="note partial">{e(scope_text(r))}. Counts and the lists of passed checks cover only these checks, '
         f'so this report is not comparable with a full one.</p>' if scope_text(r) else ""))
+
+    parts.append('<section class="first"><h2>Where to look</h2><table class="tracks"><tr><th></th><th>Fix</th><th>Confirm</th><th>Harmless</th></tr>' + "".join(
+        f"<tr><td><a href='#track-{k}'><b>{e(t['title'])}</b></a><div class='muted'>{e(t['about'])}</div></td>"
+        + "".join(f"<td class='n {a if t[a] else 'muted'}'>{t[a] or '—'}</td>" for a in ACTION_LABEL) + "</tr>"
+        for k, t in tr.items()) + "</table></section>")
 
     # ---- scope
     inv = r["inventory"]
@@ -148,7 +155,7 @@ def render(r, extra="", attachments=()):
     filt += "".join(f'<button data-f="category:{c}">{c}</button>' for c in cats if s["by_category"][c]["checks"])
     parts.append(f"""<section><h2>Issues <span class="count">{len(issues)}</span></h2>
 <div class="filters">{filt}<input id="q" type="search" placeholder="Search issues, files, glyphs"></div>
-<div id="issues">{''.join(_card(i, r) for i in issues) or '<p class="muted">No issues.</p>'}</div></section>""")
+<div id="issues">{_tracks(r) or '<p class="muted">No issues.</p>'}</div></section>""")
 
     # ---- symptoms
     if r["symptoms"]:
@@ -196,6 +203,24 @@ def _lineages(d):
     if "—" in d:
         parts.append(f"{d['—']} not in App/Desktop/Web folders")
     return " · ".join(parts)
+
+
+def _tracks(r):
+    """The issues by track, inside a track by cause; the last track is folded: it says nothing about the text."""
+    out = []
+    for key, t in r["summary"]["by_track"].items():
+        rows = [i for i in r["issues"] if i["track"] == key]
+        if not rows:
+            continue
+        causes = []
+        for i in rows:  # causes in the order of their worst finding
+            if i["cause"] not in causes:
+                causes.append(i["cause"])
+        body = "".join(f"<div class='cause'><h4>{e(c)}</h4>" + "".join(_card(i, r) for i in rows if i["cause"] == c) + "</div>" for c in causes)
+        counts = ", ".join(f"{t[a]} {ACTION_LABEL[a].lower()}" for a in ACTION_LABEL if t[a])
+        head = f"<b>{e(t['title'])}</b> <span class='count'>{counts}</span><span class='muted'>{e(t['about'])}</span>"
+        out.append(f"<details class='track' id='track-{key}'{'' if key == 'release' else ' open'}><summary>{head}</summary>{body}</details>")
+    return "".join(out)
 
 
 def _card(i, r):
@@ -278,7 +303,11 @@ table{border-collapse:collapse;width:100%}
 .matrix th,.data th{text-align:left;font-size:11px;font-weight:600;color:var(--muted);padding:8px 10px;border-bottom:1px solid var(--line);white-space:nowrap}
 .matrix td,.data td{padding:7px 10px;border-top:1px solid var(--line);vertical-align:top;font-size:12.5px}
 td.n{font-family:var(--mono);text-align:right;font-variant-numeric:tabular-nums;width:70px}
-.ext{margin:6px 0 14px;padding-left:20px;font-size:13px}.ext li{margin:4px 0}.ok-list{font-size:11.5px;color:var(--muted)}.ok-list .meas{opacity:.85}.tk{font-family:var(--mono);font-size:12px}
+.ext{margin:6px 0 14px;padding-left:20px;font-size:13px}.ext li{margin:4px 0}.ok-list{font-size:11.5px;color:var(--muted)}.ok-list .meas{opacity:.85}
+.tracks{border-collapse:collapse;width:100%}.tracks th{font-size:10.5px;color:var(--muted);font-weight:500;text-align:right;padding:4px 14px}.tracks td{border-top:1px solid var(--line);padding:9px 14px;vertical-align:top}
+.tracks td:first-child{padding-left:0}.tracks .n{font-family:var(--mono);font-size:19px;text-align:right;width:84px}.tracks a{color:inherit;text-decoration:none}.tracks a:hover{color:var(--accent)}
+.track{margin:22px 0 0}.track>summary{cursor:pointer;font-size:16px;padding:8px 0;border-bottom:1px solid var(--line)}.track>summary .count{margin:0 10px}.track>summary .muted{font-size:12.5px;font-weight:400}
+.cause h4{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);font-weight:600;margin:20px 0 8px}.tk{font-family:var(--mono);font-size:12px}
 .cp{font:inherit;font-size:12px;padding:1px 8px;border:1px solid var(--line);background:transparent;color:inherit;border-radius:4px;cursor:pointer}
 .flag-list{font-size:12px;min-width:220px}.flag-list .fl{font-weight:600}.flag-list .fl.fix{color:var(--bad)}.flag-list .fl.confirm{color:var(--warn)}.flag-list .fl.ok{color:var(--accent)}
 .flag-list a{font-family:var(--mono);font-size:11px}
@@ -318,6 +347,10 @@ SCRIPT = """<script>
   try{t=localStorage.getItem("fontqa:theme")||"auto"}catch(e){}
   function apply(x){if(x==="auto")delete document.documentElement.dataset.theme;else document.documentElement.dataset.theme=x;document.getElementById("theme").textContent=x}
   apply(t);
+  // a link to an issue opens the folded track it is in, before anything scrolls to it
+  function reveal(id){var el=document.getElementById(id);for(var p=el;p;p=p.parentElement)if(p.tagName==="DETAILS")p.open=true}
+  document.addEventListener("click",function(e){var a=e.target.closest&&e.target.closest("a[href^='#']");if(a)reveal(a.getAttribute("href").slice(1))},true);
+  if(location.hash)reveal(location.hash.slice(1));
   // inside the page's frame: the page owns the theme and the scrolling; the frame reports its height
   if(parent!==window){
     document.getElementById("theme").style.display="none";
@@ -338,6 +371,10 @@ SCRIPT = """<script>
       if(q&&el.dataset.search.indexOf(q)<0)ok=false;
       el.hidden=!ok;
     });
+    var asked=q||Object.keys(on).some(function(k){return on[k].size});
+    document.querySelectorAll(".cause,.track").forEach(function(g){g.hidden=!g.querySelector(".issue:not([hidden])");
+      if(g.classList.contains("track")){if(asked){if(!("was" in g.dataset))g.dataset.was=g.open?"1":"";g.open=true}
+        else if("was" in g.dataset){g.open=!!g.dataset.was;delete g.dataset.was}}});
   }
   document.querySelectorAll(".filters button").forEach(function(b){
     b.onclick=function(){var p=b.dataset.f.split(":"),k=p[0],v=p[1];on[k]=on[k]||new Set();

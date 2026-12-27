@@ -5,7 +5,7 @@ summary: The code page bits in OS/2 (ulCodePageRange) say which legacy code page
 category: F
 level: engineer
 severity: low
-action: confirm
+action: ok
 applies: All fonts.
 related: os2.unicode_ranges, charset.store_minimum
 sources:
@@ -20,11 +20,13 @@ sources:
 
 Windows uses these bits to list the scripts a font supports — the "Script" menu in older font dialogs, and the font lists of some apps filtered by language. A missing bit hides the font from users of that script; an extra bit offers it for text it cannot show.
 
-The result is **Confirm**, as with the Unicode range bits.
 
 ## How it is checked
 
-fontTools computes the code page bits from the font's characters. The font's bits are compared with them, and the finding lists bits that are **off but supported** and **on but not supported**.
+fontTools computes the code page bits from the font's characters. The font's bits are compared with them.
+
+- A Windows language the font supports but does not declare (bits 0–8 and 16–21: Latin, Cyrillic, Greek, Chinese, Japanese…) is **Confirm**: Windows may hide the font from those users.
+- Everything else, the Macintosh, OEM and DOS pages and bits that are on without full support, is **Harmless**.
 
 ## When it does not apply
 

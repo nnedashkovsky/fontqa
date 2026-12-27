@@ -32,8 +32,8 @@ Customers and stores read these fields: font managers and design apps show them,
 
 ## How it is checked
 
-1. An empty copyright (ID 0) → **medium, Fix**.
-2. The other fields: styles with the same set of empty fields are reported together, with the list of what is empty (**low, Confirm** — a designer URL, for example, may not exist).
+1. An empty copyright (ID 0) → **medium**.
+2. The other fields: styles with the same set of empty fields are reported together, with the list of what is empty (**low**; a designer URL, for example, may not exist).
 
 ## When it does not apply
 

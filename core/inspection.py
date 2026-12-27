@@ -18,6 +18,7 @@ from collections import Counter, defaultdict
 
 from . import VERSION, inventory, rules
 from . import external as ext
+from . import tracks
 from .checks import CATEGORIES, REGISTRY, families, in_level, load_all, preset_prefixes
 from .fontview import FontView, assign_outline_keys
 
@@ -67,6 +68,11 @@ def run(paths, profile="release", ots=None, fontbakery=None, font_json=None, fac
     def performed(c):
         return all(ctx.get(r) for r in c.requires)
 
+    in_context = {c.id: c.context is None or bool(c.context(views)) for c in checks}
+
+    def runs(c):
+        return performed(c) and in_context[c.id]
+
     def record(c, hs, files_default, members):
         worst = None
         hit_files = set()
@@ -110,7 +116,7 @@ def run(paths, profile="release", ots=None, fontbakery=None, font_json=None, fac
         if progress:
             progress(n, len(views), v.rel)
         for c in file_checks:
-            if not (performed(c) and c.applicable(v)):
+            if not (runs(c) and c.applicable(v)):
                 status[c.id][v.rel] = "n/a"
                 continue
             hs = safe(c, c.fn, v)
@@ -122,7 +128,7 @@ def run(paths, profile="release", ots=None, fontbakery=None, font_json=None, fac
         if group and group[0] is v:
             members = [x.rel for x in group]
             for c in outline_checks:
-                if not (performed(c) and c.applicable(v)):
+                if not (runs(c) and c.applicable(v)):
                     for rel in members:
                         status[c.id][rel] = "n/a"
                     continue
@@ -144,14 +150,14 @@ def run(paths, profile="release", ots=None, fontbakery=None, font_json=None, fac
         if c.scope == "family":
             for group in families(views):
                 members = [v for v in group if c.applicable(v)]
-                if not members or not performed(c):
+                if not members or not runs(c):
                     continue
                 hs = safe(c, c.fn, members)
                 if hs is not None:
                     record(c, hs, [v.rel for v in members], [v.rel for v in members])
         elif c.scope == "package":
             members = [v.rel for v in views if v.ok]
-            if not performed(c):
+            if not runs(c):
                 for rel in members:
                     status[c.id][rel] = "n/a"
                 continue
@@ -237,6 +243,8 @@ def _aggregate(hits, today):
             "key": f"{cid}|{key}",
             "check": cid,
             "category": c.category,
+            "track": tracks.of(cid)[0],
+            "cause": tracks.of(cid)[1],
             "classification": c.classification,
             "title": c.title,
             "summary": next(iter(summaries)) if len(summaries) == 1 else f"{key[0].upper()}{key[1:]} ({len(files)} files)",
@@ -260,7 +268,7 @@ def _aggregate(hits, today):
             "_symptom_texts": list(c.symptoms),
             "rule": rules.for_issue(cid),
         })
-    rows.sort(key=lambda r: (ACTION_ORDER[r["action"]], SEVERITY_ORDER[r["severity"]], r["category"], r["check"], r["key"]))
+    rows.sort(key=lambda r: (tracks.ORDER[r["track"]], ACTION_ORDER[r["action"]], SEVERITY_ORDER[r["severity"]], r["category"], r["check"], r["key"]))
     symptoms = []
     for i, r in enumerate(rows, 1):
         r["id"] = f"P-{i:02d}"
@@ -495,5 +503,8 @@ def _summary(result):
     return {"by_category": table, "issues": len(result["issues"]), "symptoms": len(result["symptoms"]),
             "by_action": {a: sum(n for (x, _), n in counts.items() if x == a) for a in ACTION_ORDER},
             "by_severity": {s: sum(n for (_, y), n in counts.items() if y == s) for s in SEVERITY_ORDER},
+            "by_track": {t: {"title": title, "about": about,
+                             **{a: sum(1 for i in result["issues"] if i["track"] == t and i["action"] == a) for a in ACTION_ORDER}}
+                         for t, (title, about) in tracks.TRACKS.items()},
             "not_performed": [c["title"] for c in result["checks"] if not c["performed"]],
             "not_applicable": [c["title"] for c in result["checks"] if c["performed"] and c["files_checked"] == 0]}

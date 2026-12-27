@@ -7,11 +7,13 @@ its siblings, which is what breaks line spacing and style menus in a family.
 """
 
 import math
+import unicodedata
 from collections import defaultdict
 
 from fontTools.ttLib.tables.O_S_2f_2 import intersectUnicodeRanges
 
 from . import Hit, check, files_of, installable, static
+from ..fontview import glyph_label
 from .names import WEIGHT_WORDS, WIDTH_WORDS, style_words
 
 try:
@@ -43,10 +45,12 @@ def expected_width(style):
 def weight_class(v):
     style = _style(v)
     exp, got = expected_weight(style), v.style.get("weight_class")
-    if got != exp:
-        yield Hit(key=f"weight class ≠ style name", measured=f"{got} for {style!r}", expected=str(exp),
-                  summary=f"usWeightClass {got}, style {style!r} implies {exp}",
-                  action="confirm" if exp == 400 else None)
+    if got == exp or (got == 250 and exp in (100, 200)):  # 250: the old remedy against Windows emboldening the thinnest styles
+        return
+    slight = exp == 400 or abs(got - exp) < 150  # one step off keeps the order of the styles; more puts a style in another's place
+    yield Hit(key="weight class ≠ style name", measured=f"{got} for {style!r}", expected=str(exp),
+              summary=f"usWeightClass {got}, style {style!r} implies {exp}",
+              action="confirm" if slight else None, severity="low" if slight else None)
 
 
 @check(id="os2.width_class", category="F", scope="file", applies=lambda v: static(v) and installable(v),
@@ -73,45 +77,112 @@ def width_class(v):
        fix="Use one set of vertical metrics for the whole family (custom parameters at font level).",
        severity="medium", symptoms=("All applications: line spacing changes when a word is set in another style",))
 def family_vertical(group):
+    """What counts is the line each system builds from the values; a stored number no system reads is only noted."""
     if len(group) < 2:
         return
+    moved = False
+    for system, get in (("macOS", _mac_line), ("Windows", _windows_line)):
+        lines = {v.rel: get(v) for v in group}
+        counts = defaultdict(int)
+        for line in lines.values():
+            counts[line] += 1
+        common = max(counts, key=counts.get)
+        odd = [v for v in group if max(abs(a - b) for a, b in zip(lines[v.rel], common)) > 0.005]
+        if odd:
+            moved = True
+            shown = lambda line: f"{line[0]:.3f} up, {line[1]:.3f} high"
+            yield Hit(key=f"line metrics differ on {system}", files=files_of(odd),
+                      measured="; ".join(f"{shown(k)} × {n}" for k, n in sorted(counts.items(), key=lambda kv: -kv[1])[:6]) + " (in em)",
+                      expected=f"{shown(common)} everywhere",
+                      summary=f"the line is not the same in every style on {system}")
     fields = {
         "UPM": lambda v: v.facts["metrics"]["upm"],
-        "hhea ascender/descender/lineGap": lambda v: tuple(v.facts["metrics"]["hhea"]),
-        "typo ascender/descender/lineGap": lambda v: tuple(v.facts["metrics"].get("typo") or ()),
-        "win ascent/descent": lambda v: tuple(v.facts["metrics"].get("win") or ()),
+        "hhea": lambda v: tuple(v.facts["metrics"]["hhea"]),
+        "typo": lambda v: tuple(v.facts["metrics"].get("typo") or ()),
+        "win": lambda v: tuple(v.facts["metrics"].get("win") or ()),
         "USE_TYPO_METRICS": lambda v: "USE_TYPO_METRICS" in (v.style.get("fs_selection") or []),
-        "underline position/thickness": lambda v: tuple(v.facts["metrics"]["underline"]),
+        "underline": lambda v: tuple(v.facts["metrics"]["underline"]),
     }
-    for label, get in fields.items():
-        values = defaultdict(list)
-        for v in group:
-            values[get(v)].append(v)
-        if len(values) > 1:
-            common = max(values, key=lambda k: len(values[k]))
-            odd = [v for k, vs in values.items() if k != common for v in vs]
-            yield Hit(key=f"{label} differ", files=files_of(odd),
-                      measured="; ".join(f"{k} × {len(vs)}" for k, vs in values.items()),
-                      expected=f"{common} everywhere", summary=f"{label} differ within the family",
-                      severity="low" if label.startswith("underline") else None)
+    differ = {label: {get(v) for v in group} for label, get in fields.items() if len({get(v) for v in group}) > 1}
+    if moved:  # the values behind the finding above; the underline is a question of its own
+        differ = {k: vs for k, vs in differ.items() if k == "underline"}
+    if differ:
+        yield Hit(key="stored values differ without moving the line", files=files_of(group),
+                  measured="; ".join(f"{k}: {', '.join(str(x) for x in sorted(vs, key=str)[:4])}" for k, vs in differ.items()),
+                  expected="one value for the family", action="ok", severity="low",
+                  summary=f"{', '.join(differ)} differ within the family, the line stays the same")
+
+
+def _mac_line(v):
+    """(ascent, line height) in em, as macOS builds the line: from hhea."""
+    m = v.facts["metrics"]
+    asc, desc, gap = m["hhea"]
+    return round(asc / m["upm"], 4), round((asc - desc + gap) / m["upm"], 4)
+
+
+def _windows_line(v):
+    """The same for Windows: typo metrics when USE_TYPO_METRICS is set, win metrics otherwise."""
+    m = v.facts["metrics"]
+    if m.get("typo") and "USE_TYPO_METRICS" in (v.style.get("fs_selection") or []):
+        asc, desc, gap = m["typo"]
+    elif m.get("win"):
+        asc, desc, gap = m["win"][0], -m["win"][1], 0
+    else:
+        return _mac_line(v)
+    return round(asc / m["upm"], 4), round((asc - desc + gap) / m["upm"], 4)
 
 
 @check(id="metrics.win_clipping", category="F", scope="file",
        title="Nothing is clipped on Windows",
        classification="Table values / Vertical metrics / Clipping",
-       what="usWinAscent ≥ head.yMax and usWinDescent ≥ −head.yMin",
-       basis="Windows clips anything drawn outside usWinAscent/usWinDescent.",
-       fix="Raise usWinAscent/usWinDescent to the font's bounding box.", severity="medium",
-       symptoms=("Windows: tops of accented capitals or bottoms of descenders are cut off",))
+       what="no letter is drawn above usWinAscent or below usWinDescent",
+       basis="Programs that draw text with Windows GDI cut off anything outside usWinAscent/usWinDescent.",
+       fix="Raise usWinAscent/usWinDescent to the tallest and the lowest letter; with USE_TYPO_METRICS on, that does not change "
+           "the line spacing.", severity="medium",
+       symptoms=("Windows, older applications: tops of accented capitals or bottoms of descenders are cut off",))
 def win_clipping(v):
     m = v.facts["metrics"]
     if not m.get("win"):
         return
     asc, desc = m["win"]
     ymin, ymax = m["bbox"][1], m["bbox"][3]
-    if asc < ymax or desc < -ymin:
-        yield Hit(key="glyphs exceed win metrics", measured=f"win {asc}/{desc}, bbox yMax {ymax} yMin {ymin}",
-                  expected=f"win ≥ {ymax}/{-ymin}", summary=f"bbox {ymin}…{ymax} exceeds win {-desc}…{asc}")
+    if asc >= ymax and desc >= -ymin:
+        return
+    everyday, cut, worst = _everyday_letters(), [], 0
+    for cp, name in sorted(v.cmap.items()):
+        if unicodedata.category(chr(cp))[0] != "L":
+            continue
+        low, high = _vertical_extent(v, name)
+        over = max(high - asc, -desc - low)
+        if over > 0:
+            cut.append((over, cp, name))
+            if cp in everyday:
+                worst = max(worst, over)
+    expected = f"win ≥ {ymax}/{-ymin}"
+    if not cut:
+        yield Hit(key="only symbols exceed win metrics", measured=f"win {asc}/{desc}, bbox {ymin}…{ymax}", expected=expected,
+                  action="ok", severity="low", summary=f"only symbols or unencoded glyphs reach past the win metrics ({-desc}…{asc})")
+        return
+    cut.sort(reverse=True)
+    serious = worst > 0.02 * m["upm"]
+    yield Hit(key="letters exceed win metrics", measured=f"win {asc}/{desc}; {len(cut)} letters reach past it, by up to {round(cut[0][0])}",
+              expected=expected, glyphs=[f"{glyph_label(v, name)} by {round(over)}" for over, cp, name in cut],
+              action=None if serious else "confirm", severity=None if serious else "low",
+              summary=f"{len(cut)} letter{'s' if len(cut) != 1 else ''} reach past the win metrics" + ("" if serious else ", common ones by a hair at most"))
+
+
+def _everyday_letters():
+    """Letters of the European Windows code pages: a cut Ö is seen by everyone, a cut Ǻ by almost nobody."""
+    from .charset import charsets
+    return frozenset().union(*(cps for name, cps in charsets().items() if any(f"(cp125{n})" in name for n in (0, 1, 2, 3, 4, 7))))
+
+
+def _vertical_extent(v, name):
+    if v.facts.get("outline") == "glyf":  # the glyph header has it: no need to draw thousands of ideographs
+        g = v.font["glyf"][name]
+        return (getattr(g, "yMin", 0) or 0, getattr(g, "yMax", 0) or 0) if g.numberOfContours else (0, 0)
+    b = v.bounds(name)
+    return (b[1], b[3]) if b else (0, 0)
 
 
 @check(id="metrics.line_spacing", category="F", scope="file",
@@ -141,8 +212,18 @@ def line_spacing(v):
        fix="Turn on 'Use Typo Metrics' in the source and keep typo metrics as the intended line spacing.",
        severity="low", action="confirm")
 def use_typo(v):
-    if "USE_TYPO_METRICS" not in (v.style.get("fs_selection") or []):
-        yield Hit(key="USE_TYPO_METRICS off", measured="off", expected="on", summary="fsSelection USE_TYPO_METRICS is off")
+    m = v.facts["metrics"]
+    if "USE_TYPO_METRICS" in (v.style.get("fs_selection") or []) or not (m.get("typo") and m.get("win")):
+        return
+    mac, windows = _mac_line(v)[1], _windows_line(v)[1]
+    typo = (m["typo"][0] - m["typo"][1] + m["typo"][2]) / m["upm"]
+    if abs(mac - windows) <= 0.01:
+        yield Hit(key="USE_TYPO_METRICS off, spacing agrees", measured=f"off; line {mac:.3f} em on macOS, {windows:.3f} on Windows",
+                  expected="on, or equal line spacing", action="ok", summary="USE_TYPO_METRICS is off, the line spacing agrees without it")
+    else:
+        cure = abs(mac - typo) <= 0.01
+        yield Hit(key="USE_TYPO_METRICS off", measured=f"off; line {mac:.3f} em on macOS, {windows:.3f} on Windows, typo metrics give {typo:.3f}",
+                  expected="on", summary="USE_TYPO_METRICS is off" + ("; turning it on gives Windows the line spacing of macOS" if cure else ""))
 
 
 @check(id="metrics.x_cap_height", category="F", scope="file", applies=lambda v: v.is_sfnt or v.fmt.startswith("WOFF"),
@@ -171,8 +252,8 @@ def x_cap_height(v):
        classification="Table values / OS/2 / ulUnicodeRange",
        what="ulUnicodeRange bits equal the ones fontTools derives from the cmap",
        basis="OpenType spec, OS/2.ulUnicodeRange; Windows and Office use the bits for font fallback. "
-             "Some clients ask for bits off on purpose — then confirm.",
-       fix="Let the export compute the bits, or record why they differ.", severity="low", action="confirm")
+             "Some clients ask for bits off on purpose.",
+       fix="Let the export compute the bits, or record why they differ.", severity="low", action="ok")
 def unicode_ranges(v):
     want = set(intersectUnicodeRanges(set(v.cmap)))
     have = set(v.facts["metrics"].get("unicode_ranges") or [])
@@ -188,7 +269,7 @@ def unicode_ranges(v):
        classification="Table values / OS/2 / ulCodePageRange",
        what="ulCodePageRange bits equal the ones fontTools derives from the cmap",
        basis="OpenType spec, OS/2.ulCodePageRange; Windows uses them to decide which scripts a font supports.",
-       fix="Let the export compute the bits.", severity="low", action="confirm",
+       fix="Let the export compute the bits.", severity="low", action="ok",
        applies=lambda v: calcCodePageRanges is not None)
 def codepage_ranges(v):
     want = set(calcCodePageRanges(set(v.cmap)))
@@ -196,7 +277,9 @@ def codepage_ranges(v):
     missing, extra = sorted(want - have), sorted(have - want)
     if missing or extra:
         parts = ([f"off but supported: {missing}"] if missing else []) + ([f"on but not supported: {extra}"] if extra else [])
-        yield Hit(key="code page bits differ from cmap", measured="; ".join(parts), expected=f"bits {sorted(want)}",
+        # bits 0–8 and 16–21 are the languages Windows asks a font about; the rest are Macintosh, OEM and DOS pages
+        asked = [b for b in missing if b <= 8 or 16 <= b <= 21]
+        yield Hit(key="a supported language is not declared" if asked else "code page bits differ from cmap", action="confirm" if asked else None, measured="; ".join(parts), expected=f"bits {sorted(want)}",
                   summary="ulCodePageRange " + "; ".join(parts))
 
 

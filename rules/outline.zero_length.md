@@ -5,7 +5,7 @@ summary: No segment ends where it starts, and no contour collapses into a point 
 category: C
 level: designer
 severity: low
-action: fix
+action: confirm
 applies: All fonts; each distinct outline table once.
 related: outline.extrema
 ---

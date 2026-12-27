@@ -4,9 +4,9 @@ title: Western European minimum for stores
 summary: The font has every printable Windows-1252 character, including the currency signs $ € £ ¥ ¢.
 category: C
 level: designer
-severity: medium
-action: fix
-applies: All fonts.
+severity: low
+action: confirm
+applies: Fonts with both Latin alphabets, A–Z and a–z, except East Asian fonts.
 related: charset.family_same
 sources:
   - Microsoft, Windows-1252 code page | https://learn.microsoft.com/en-us/globalization/encoding/sbcs
@@ -22,11 +22,13 @@ This is the set customers silently expect from a Latin font. Stores check it whe
 
 ## How it is checked
 
-The font's characters are compared with the 218 printable characters of Windows-1252. Every missing character is listed. Missing currency signs are named in the summary, because they are the most common gap.
+The font's characters are compared with the 218 printable characters of Windows-1252. Every missing character is listed. Missing currency signs are named in the summary, because they are the most common gap, and raise the severity to **medium**. The result is **Confirm**: the set is what shops ask for, not what makes the font work.
 
 ## When it does not apply
 
-Always applies. A font that is not meant for Western European languages (a Cyrillic-only or display set) still gets the finding — confirm it as intended.
+- Fonts without the full basic Latin alphabet: digits only, capitals only, a font for Gothic or Adlam.
+- East Asian fonts (500 ideographs, kana or Hangul syllables or more): their Latin is a companion.
+- A Latin display font that will not be sold through stores still gets the finding; confirm it as intended.
 
 ## How to fix
 

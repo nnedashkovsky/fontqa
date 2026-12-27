@@ -24,7 +24,10 @@ The result is **Confirm**: older families sometimes keep the bit off so that the
 
 ## How it is checked
 
-Reads the bit; reports it when it is off.
+If the bit is off, the line heights are compared:
+
+- macOS (`hhea`) and Windows (win metrics) agree within 1 % of the em → **Harmless**: the bit would change nothing the reader sees.
+- They differ → **Confirm**. If the typo metrics equal the macOS line, the finding says that turning the bit on makes the two agree.
 
 ## When it does not apply
 

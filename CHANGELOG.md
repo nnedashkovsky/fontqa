@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.12.0 — 2026-12-27
+
+Less noise. Measured with `tests/corpus.py` on 20 families that are in use every day: the median family had 4.5 Fix, now 0.5; Arial went from 7 to 0, Georgia from 6 to 1. What an outside inspection found in a large Traditional Chinese family is still found, and more of it.
+
+- **Tracks.** Every finding belongs to *Text and drawing*, *Menus and installation* or *Release details* (`core/tracks.py`), and inside a track to a cause (vertical metrics, accents, style linking…). The report starts with a table of the three, groups the issues by cause and keeps the release details folded; a search, a filter or a link opens them. `issues.json`: `track` and `cause` per issue, `summary.by_track`; the xlsx has both columns. Issue numbers follow the tracks.
+- **Fix means the text, a menu or the installation breaks.** Rules now measure the effect instead of comparing numbers:
+  - `metrics.win_clipping` looks at letters: Fix for a common one cut by more than 2 % of the em, Confirm for rare ones (Ǻ), Harmless for brackets and symbols.
+  - `metrics.family_vertical` compares the line macOS and Windows build. Values nobody reads, or a unit or two, are Harmless.
+  - `metrics.use_typo` is Harmless when the line spacing agrees without the bit, and says when turning it on would make it agree.
+  - `layout.unreachable` tells a forgotten feature (Fix) from a single stray glyph (Confirm) and a leftover without a suffix (Harmless). `.tab` counts as tnum.
+  - `layout.scripts` compares features: a script that DFLT serves fully is one Harmless line; Confirm when features are lost.
+  - `glyphs.mark_widths`: Fix only for marks living languages type. Measured: macOS leaves the gap, Chromium closes it.
+  - `os2.weight_class`: Fix from 150 units; 250 for the thinnest styles passes. `outline.extrema`: tolerance 0.2 % of the em instead of half a unit; nodes on slanted extremes are not listed.
+  - `layout.marks`, `outline.zero_length`, `outline.fractional`, `widths.near_equal`, `names.version`, `names.wws`, `names.family_consistent`, `charset.store_minimum`, `tables.meta` are Confirm; `os2.unicode_ranges` and most of `os2.codepage_ranges` are Harmless.
+- **Rules look at what they were given.** `release.formats` and `release.file_names` run on a delivery (App/Desktop/Web folders, or desktop and web formats together), not on a loose font. `charset.store_minimum` asks only fonts with both Latin alphabets that are not East Asian.
+- New check `charset.nearly_complete` (71 in all, 27 at the Designer level): a named set lacking 1 % or less. On a large Traditional Chinese font it names the 14 characters of Big5 and the one of HKSCS that an outside inspection had listed.
+- Tests: `tests/test_noise.py` holds a case just past and just before each changed threshold, and runs the inspection on randomly damaged fonts. The page is also compared in WebKit and Firefox on every push (reported, not required yet).
+
 ## 0.11.2 — 2026-12-27
 
 Rules that were wrong, found by running 20 installed families and the fonts RT inspected.

@@ -5,7 +5,7 @@ summary: Outlines in OTF (CFF) fonts use only whole-unit coordinates.
 category: C
 level: designer
 severity: low
-action: fix
+action: confirm
 applies: OTF fonts with CFF or CFF2 outlines.
 related: outline.extrema, widths.near_equal
 ---

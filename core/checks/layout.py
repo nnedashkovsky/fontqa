@@ -10,7 +10,8 @@ stop there; HarfBuzz 8.3 went on when the second glyph had no class, so an old
 HarfBuzz is no witness that such a pair works.
 """
 
-from collections import defaultdict
+import re
+from collections import Counter, defaultdict
 
 from . import Hit, check, sfnt
 from ..fontview import glyph_label
@@ -18,12 +19,10 @@ from ..fontview import glyph_label
 SCRIPT_TAGS = {"Latn": "latn", "Cyrl": "cyrl", "Grek": "grek", "Arab": "arab", "Hebr": "hebr",
                "Armn": "armn", "Geor": "geor", "Thai": "thai", "Hani": "hani", "Kana": "kana",
                "Hira": "kana", "Hang": "hang", "Deva": "dev2", "Beng": "bng2"}
-SUFFIX_FEATURES = [(".sc", "smcp/c2sc"), (".smcp", "smcp"), (".c2sc", "c2sc"), (".case", "case"),
-                   (".tf", "tnum"), (".tnum", "tnum"), (".osf", "onum"), (".onum", "onum"), (".lf", "lnum"),
-                   (".sups", "sups"), (".sinf", "sinf"), (".subs", "subs"), (".numr", "numr/frac"),
-                   (".dnom", "dnom/frac"), (".ss", "ssXX"), (".cv", "cvXX"), (".salt", "salt"),
-                   (".alt", "salt/aalt"), (".swsh", "swsh"), (".locl", "locl"), (".liga", "liga"),
-                   (".dlig", "dlig"), (".init", "init"), (".fina", "fina"), (".medi", "medi")]
+SUFFIXES = {"sc": "smcp or c2sc", "smcp": "smcp", "c2sc": "c2sc", "case": "case", "tf": "tnum", "tab": "tnum", "tnum": "tnum", "pnum": "pnum",
+            "osf": "onum", "onum": "onum", "lf": "lnum", "lnum": "lnum", "sups": "sups", "sinf": "sinf", "subs": "subs", "numr": "numr and frac",
+            "dnom": "dnom and frac", "salt": "salt", "alt": "salt", "swsh": "swsh", "locl": "locl", "liga": "liga", "dlig": "dlig",
+            "init": "init", "fina": "fina", "medi": "medi", "zero": "zero", "ordn": "ordn", "titl": "titl"}
 NOT_IN_AALT = {"aalt", "locl", "ccmp", "rvrn", "init", "medi", "fina", "isol", "rlig", "calt", "clig",
                "liga", "dlig", "frac", "numr", "dnom", "rclt", "ljmo", "vjmo", "tjmo"}
 IGNORED_GLYPHS = {".notdef", ".null", "NULL", "nonmarkingreturn", "CR", "uni000D", "uni0000"}
@@ -79,33 +78,59 @@ def feature_single_map(font, tag):
 @check(id="layout.scripts", category="D", scope="file", applies=sfnt,
        title="Scripts of the character set are registered",
        classification="OpenType layout / Script list / Missing scripts",
-       what="every script with at least 10 letters in the cmap has a script record in GSUB and GPOS",
-       basis="Shaping engines pick features by script; a script only reachable through DFLT loses "
-             "language-specific behaviour (e.g. for 'hani').",
-       fix="Let the export register the scripts (features with script-specific lookups, or explicit script statements).",
+       what="every script with at least 10 letters in the cmap gets the font's features: through its own script record, or through DFLT",
+       basis="Shaping engines pick features by script; a script without a record uses DFLT, and what DFLT does not list is lost.",
+       fix="Let the export register the scripts (languagesystem statements), or give DFLT the same features.",
        severity="medium", action="confirm")
 def scripts(v):
-    have = {}
-    for tag in ("GSUB", "GPOS"):
-        lay = (v.facts.get("layout") or {}).get(tag)
-        if lay:
-            have[tag] = set(lay["scripts"])
+    lost, through_default = {}, []
     counts = v.facts["glyphs"]["scripts"]
-    for code, n in sorted(counts.items()):
-        ot = SCRIPT_TAGS.get(code)
-        if not ot or n < 10:
+    for tag in ("GSUB", "GPOS"):
+        if not (v.facts.get("layout") or {}).get(tag):
             continue
-        missing = [t for t, s in have.items() if ot not in s]
-        if missing:
-            yield Hit(key=f"script '{ot}' not registered", measured=f"{n} {code} characters; not in {', '.join(missing)}",
-                      expected=f"'{ot}' in {', '.join(missing)}", summary=f"'{ot}' is not registered in {', '.join(missing)}")
+        features = _features_by_script(v.font[tag].table)
+        # what a script may be missing: features the others have, leaving out aalt (a list) and those bound to one script
+        common = set().union(*features.values()) - {"aalt"} - SCRIPT_BOUND if features else set()
+        for code, n in sorted(counts.items()) if common else ():  # nothing but aalt: there is nothing to lose
+            ot = SCRIPT_TAGS.get(code)
+            if not ot or n < 10 or ot in features:
+                continue
+            gone = common - features.get("DFLT", set())
+            if gone:
+                lost.setdefault(ot, set()).update(gone)
+            elif ot not in through_default:
+                through_default.append(ot)
+    if lost:
+        shown = "; ".join(f"{ot}: {', '.join(sorted(fs)[:8])}{' …' if len(fs) > 8 else ''}" for ot, fs in sorted(lost.items()))
+        yield Hit(key="scripts without their features", measured=f"no script record, and DFLT does not give {shown}", expected="the same features for every script",
+                  summary=f"{', '.join(sorted(lost))} text may lose features the font has ({', '.join(sorted(set().union(*lost.values()))[:4])})")
+    only = [ot for ot in through_default if ot not in lost]
+    if only:
+        yield Hit(key="scripts served by DFLT", measured=f"no record for {', '.join(only)}; DFLT has the same features", expected="a script record each",
+                  action="ok", severity="low", summary=f"{', '.join(only)} not registered, DFLT gives them the same features")
+
+
+SCRIPT_BOUND = {"locl", "init", "medi", "fina", "isol", "med2", "fin2", "fin3", "rlig", "ljmo", "vjmo", "tjmo", "akhn", "rphf", "half", "blwf",
+                "pstf", "abvs", "blws", "psts", "haln", "nukt", "pres", "vatu", "cjct", "rkrf"}
+
+
+def _features_by_script(table):
+    """script tag -> features of its default language system."""
+    out = {}
+    if table.ScriptList and table.FeatureList:
+        records = table.FeatureList.FeatureRecord
+        for rec in table.ScriptList.ScriptRecord:
+            system = rec.Script.DefaultLangSys or (rec.Script.LangSysRecord[0].LangSys if rec.Script.LangSysRecord else None)
+            out[rec.ScriptTag.strip()] = {records[i].FeatureTag for i in system.FeatureIndex} if system else set()
+    return out
 
 
 @check(id="layout.unreachable", category="D", scope="outline", applies=sfnt,
        title="Every glyph can be reached",
        classification="OpenType layout / Glyph access / Unreachable glyphs",
        what="every glyph can be reached from the cmap through some feature (including aalt) or as a component",
-       basis="A glyph no feature produces cannot be typed; usually a missing feature for a suffix (.ss01, .sc, .tf).",
+       basis="A glyph no feature produces cannot be typed. When its name ends in a feature suffix (.ss01, .sc, .tf), the feature was "
+             "forgotten; other leftovers only add bytes.",
        fix="Add the glyph to its feature (the suffix suggests which) or remove it from the export.",
        severity="medium", symptoms=("All applications: alternates drawn for the font cannot be used",))
 def unreachable(v):
@@ -120,14 +145,38 @@ def unreachable(v):
     s._closure_glyphs(font)
     reached = set(s.glyphs_retained)
     left = [g for g in v.glyph_order if g not in reached and g not in IGNORED_GLYPHS]
-    if left:
-        hints = defaultdict(list)
-        for g in left:
-            feat = next((f for suf, f in SUFFIX_FEATURES if suf in g), None)
-            hints[feat].append(g)
-        shown = [f"{g} → {feat}?" if feat else g for feat, gs in hints.items() for g in gs]
-        yield Hit(key="glyphs no feature reaches", measured=f"{len(left)} glyphs", expected="0",
-                  glyphs=shown, summary=f"{len(left)} glyphs cannot be reached from any character")
+    if not left:
+        return
+    working = {_suffix(g) for g in reached} - {None}
+    count = Counter(_suffix(g) for g in left)
+    forgotten, partial, spare = [], [], []
+    for g in left:
+        suffix = _suffix(g)
+        if suffix is None:
+            spare.append(g)
+        else:  # .alt promises no particular feature, and one stray glyph is a leftover rather than a forgotten feature
+            (partial if suffix in working or suffix == "alt" or count[suffix] < 2 else forgotten).append(f"{g} → {_feature_of(suffix)}?")
+    if forgotten:
+        yield Hit(key="a feature is missing", measured=f"{len(forgotten)} glyphs", expected="0", glyphs=forgotten,
+                  summary=f"{len(forgotten)} alternate{'s' if len(forgotten) != 1 else ''} cannot be typed: no feature uses their suffix")
+    if partial:
+        yield Hit(key="glyphs left out of their feature", measured=f"{len(partial)} glyphs", expected="0", glyphs=partial, action="confirm",
+                  severity="low", summary=f"{len(partial)} alternate{'s' if len(partial) != 1 else ''} cannot be typed: left out of the feature, or left over")
+    if spare:
+        yield Hit(key="glyphs nothing uses", measured=f"{len(spare)} glyphs", expected="0", glyphs=spare, action="ok", severity="low",
+                  summary=f"{len(spare)} glyph{'s' if len(spare) != 1 else ''} that no character, feature or component uses")
+
+
+def _suffix(name):
+    """The part of a glyph name that names a feature: 'a.ss01' -> 'ss01', 'one.tf.alt' -> 'tf', 'f_f.old' -> None."""
+    for part in name.split(".")[1:]:
+        if part in SUFFIXES or re.fullmatch(r"(ss|cv)\d\d", part):
+            return part
+    return None
+
+
+def _feature_of(suffix):
+    return SUFFIXES.get(suffix, suffix)
 
 
 @check(id="layout.kern_shadowed", category="D", scope="file", applies=sfnt,
@@ -272,8 +321,9 @@ def aalt(v):
        title="Combining marks are positioned",
        classification="OpenType layout / GPOS mark / Mark attachment",
        what="a font with combining marks in its cmap has a GPOS 'mark' feature",
-       basis="Without 'mark', base + combining mark sequences stack the mark at its default position.",
-       fix="Add anchors (top, bottom…) to bases and marks so the export builds mark/mkmk.", severity="medium",
+       basis="Without 'mark', a base and a combining mark that have no ready letter in the font stack at the mark's default "
+             "position; pairs that do have one (e + acute) are replaced by it and look right.",
+       fix="Add anchors (top, bottom…) to bases and marks so the export builds mark/mkmk.", severity="low", action="confirm",
        symptoms=("All applications: decomposed accents sit in the wrong place, e.g. in Vietnamese or NFD-normalized text",))
 def marks(v):
     import unicodedata
@@ -281,4 +331,5 @@ def marks(v):
     feats = ((v.facts.get("layout") or {}).get("GPOS") or {}).get("features", [])
     if combining and "mark" not in feats:
         yield Hit(key="no mark feature", measured=f"{len(combining)} combining marks, no 'mark'", expected="'mark' feature",
+                  severity="medium" if len(combining) >= 5 else None, action=None if len(combining) >= 5 else "ok",
                   summary=f"{len(combining)} combining marks but no GPOS 'mark' feature")

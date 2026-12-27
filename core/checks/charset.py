@@ -15,6 +15,8 @@ from collections import Counter, defaultdict
 from . import Hit, check, families, files_of, sfnt, static
 from ..fontview import glyph_label, is_blank_codepoint
 
+EVERYDAY_MARKS = {0x300, 0x301, 0x302, 0x303, 0x304, 0x306, 0x307, 0x308, 0x309, 0x30A, 0x30B, 0x30C, 0x31B, 0x323, 0x326, 0x327, 0x328}
+STORE_SET = "Western European (cp1252)"
 CURRENCIES = (0x24, 0x20AC, 0xA3, 0xA5, 0xA2)
 
 
@@ -56,21 +58,29 @@ def family_same(group):
                   summary=f"{len(vs)} styles lack {len(ms)} codepoints present elsewhere in the family")
 
 
-@check(id="charset.store_minimum", category="C", scope="file", applies=sfnt,
+def _latin_text(v):
+    """A font meant for Latin text: both alphabets are there, and it is not an East Asian font, whose Latin is a companion."""
+    have = v.cmap
+    scripts = v.facts["glyphs"]["scripts"]
+    return sfnt(v) and all(c in have and c + 0x20 in have for c in range(0x41, 0x5B)) \
+        and sum(scripts.get(s, 0) for s in ("Hani", "Hira", "Kana", "Hang", "Bopo")) < 500
+
+
+@check(id="charset.store_minimum", category="C", scope="file", applies=_latin_text,
        title="Western European minimum for stores",
        classification="Character set / Store minimum / Western European",
        what="every printable Windows-1252 character, including $ € £ ¥ ¢",
        basis="MyFonts validates a Western European minimum with the five currency signs; "
              "Windows-1252 is the closest public definition.",
-       fix="Add the missing characters before submitting to stores.", severity="medium")
+       fix="Add the missing characters before submitting to stores.", severity="low", action="confirm")
 def store_minimum(v):
     have = set(v.cmap)
-    missing = sorted(charsets()["Western European (cp1252)"] - have)
+    missing = sorted(charsets()[STORE_SET] - have)
     if missing:
         cur = [c for c in CURRENCIES if c not in have]
         yield Hit(key=f"Western European set incomplete", measured=f"{len(missing)} missing"
                   + (f", currencies: {' '.join(chr(c) for c in cur)}" if cur else ""),
-                  expected="all 218 printable Windows-1252 characters",
+                  expected="all 218 printable Windows-1252 characters", severity="medium" if cur else None,
                   glyphs=[cp_label(c) for c in missing],
                   summary=f"{len(missing)} Western European characters missing"
                   + (f" (incl. {' '.join(chr(c) for c in cur)})" if cur else ""))
@@ -84,12 +94,13 @@ def store_minimum(v):
        fix="Keep .notdef first and draw a box in it.", severity="medium")
 def notdef(v):
     order = v.glyph_order
-    if not order or order[0] != ".notdef":
+    # glyph 0 is .notdef whatever its name; fonts without glyph names call it glyph0 or glyph00000
+    if not order or (order[0] != ".notdef" and not (order[0].startswith("glyph") and not order[0][5:].strip("0"))):
         yield Hit(key=".notdef not first", measured=order[0] if order else "no glyphs", expected=".notdef",
                   summary=f"glyph 0 is {order[0] if order else 'missing'}")
-    elif v.bounds(".notdef") is None:
+    elif v.bounds(order[0]) is None:
         yield Hit(key=".notdef empty", measured="no outline", expected="a visible box",
-                  summary=".notdef has no outline", severity="low")
+                  summary=".notdef has no outline", severity="low", action="confirm")
 
 
 def language_view(v):
@@ -157,14 +168,15 @@ def spaces(v):
             if cp in cmap and w[cmap[cp]] != 0]
     if wide:
         yield Hit(key="zero-width characters have width", measured=", ".join(wide), expected="0",
-                  summary="zero-width characters have width: " + ", ".join(wide), severity="low")
+                  summary="zero-width characters have width: " + ", ".join(wide), severity="low",
+                  action="ok")  # Chromium 159 and CoreText give them no width whatever the font says (measured 2026-12-27)
     if 0x2007 in cmap and 0x30 in cmap:
         from .layout import feature_single_map
         zero = feature_single_map(v.font, "tnum").get(cmap[0x30], cmap[0x30])
         if w[cmap[0x2007]] != w[zero]:
             yield Hit(key="figure space ≠ tabular zero", measured=f"figure space {w[cmap[0x2007]]}, {zero} {w[zero]}",
                       expected=str(w[zero]), summary=f"figure space {w[cmap[0x2007]]} is not as wide as the tabular zero ({w[zero]})",
-                      severity="low")
+                      severity="low", action="confirm")
 
 
 @check(id="glyphs.mark_widths", category="C", scope="file", applies=sfnt,
@@ -173,7 +185,7 @@ def spaces(v):
        what="combining marks (Unicode Mn) and GDEF mark glyphs have advance width 0",
        basis="A combining mark with width pushes the next letter away when the mark is typed after its base.",
        fix="Set the width of combining marks to 0 (Glyphs: the '*comb' glyphs).", severity="medium",
-       symptoms=("All applications: decomposed accents (base + combining mark) leave a gap after the letter",))
+       symptoms=("macOS applications: decomposed accents (base + combining mark) leave a gap after the letter; Chrome closes it",))
 def mark_widths(v):
     w = v.widths
     # a glyph is a combining mark if a nonspacing (Mn) character maps to it, or if GDEF says so and no
@@ -194,7 +206,12 @@ def mark_widths(v):
         def label(g):  # the combining code point that points at the glyph, not the first one it is mapped to
             cp = marks[g]
             return f"{g} (U+{cp:04X})" if cp else g
-        yield Hit(key="marks with width", measured=f"{len(wide)} marks", expected="width 0",
+        # Fix is for marks that living languages type; a rare one, or one without a code point, is worth a look.
+        # a unit or two is a slip nobody sees; in a monospaced font marks are as wide as everything else on purpose
+        slight = max(w[g] for g in wide) < 0.01 * v.facts["metrics"]["upm"] or bool(v.style.get("fixed_pitch")) \
+            or not any(marks[g] in EVERYDAY_MARKS for g in wide)
+        yield Hit(action="confirm" if slight else None, severity="low" if slight else None,
+                  key="marks with width", measured=f"{len(wide)} marks", expected="width 0",
                   glyphs=[f"{label(g)} {w[g]}" for g in wide],
                   summary=f"{len(wide)} combining marks have a non-zero width")
 
@@ -225,7 +242,7 @@ def tabular(v):
        what="a glyph whose width is the same in most styles is not off by 1–2 units in a few",
        basis="Such widths are almost always meant to be equal (fixed-width symbols, tabular figures); "
              "A typical case: ◆◇ at 1001 instead of 1000 in some weights.",
-       fix="Set the odd widths to the common value in the source.", severity="medium")
+       fix="Set the odd widths to the common value in the source.", severity="low", action="confirm")
 def near_equal(group):
     for italic in (False, True):
         yield from _near_equal([v for v in group if sfnt(v) and not v.variable and v.italic == italic])
@@ -320,6 +337,42 @@ def canonical_twins(v):
     if differ:
         yield Hit(key="twins differ from their equivalent", measured=f"{len(differ)} characters", expected="the same drawing",
                   glyphs=differ, summary=f"{len(differ)} characters are drawn differently from the character they normalize to")
+
+
+NEARLY = 0.01  # a set is nearly complete when at most 1 % of it is missing
+
+
+@check(id="charset.nearly_complete", category="C", scope="file", applies=sfnt,
+       title="Character sets are complete or clearly not meant",
+       classification="Character set / Named sets / Nearly complete",
+       what="no named character set lacks only a few of its characters",
+       basis="A font that has 99 % of a set was drawn for it; the few that are missing are usually forgotten, and text in "
+             "that encoding shows them in another font.",
+       fix="Add the characters, or leave the set out of what you promise.", severity="low", action="confirm",
+       symptoms=("All applications: single characters of a text come from another font",))
+def nearly_complete(v):
+    from .. import charsets as cs
+    db, have, near = cs.database(), frozenset(v.cmap), {}
+    for name, cps in db["sets"].items():
+        if name == STORE_SET and _latin_text(v):  # charset.store_minimum speaks for this one
+            continue
+        missing = cps - have
+        if missing and len(missing) <= NEARLY * len(cps):
+            near[name] = missing
+    if near:
+        lacking = defaultdict(list)
+        for name, missing in near.items():
+            for cp in missing:
+                lacking[cp].append(name)
+        # texts come in code pages; the Adobe and Google sets are plans for a character set, so a gap there is only a hint
+        encodings = [name for name in near if db["meta"][name]["group"] in ("Windows", "ISO / ASCII", "East Asian")]
+        east = any(db["meta"][name].get("optional") for name in near)
+        listed = ", ".join(f"{name} {len(missing)}" for name, missing in sorted(near.items(), key=lambda kv: len(kv[1]))[:6])
+        yield Hit(key="sets short of a few characters", measured=f"missing: {listed}" + (" …" if len(near) > 6 else ""),
+                  expected="none missing", severity="medium" if east else None, action=None if encodings else "ok",
+                  glyphs=[f"{cp_label(cp)}: {', '.join(names[:3])}{' …' if len(names) > 3 else ''}"
+                          for cp, names in sorted(lacking.items(), key=lambda kv: (-len(kv[1]), kv[0]))],
+                  summary=f"{len(near)} character set{'s' if len(near) != 1 else ''} lack{'s' if len(near) == 1 else ''} only a few characters: {listed}")
 
 
 def _by_block(cps):

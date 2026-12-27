@@ -15,6 +15,7 @@ from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 
 from .report_html import ACTION_LABEL, LEGEND
+from .tracks import TRACKS
 
 ACCENT = "1F6F5C"
 FILL = {
@@ -70,6 +71,7 @@ def render(r):
                  ("Not performed", ", ".join(s["not_performed"]) or "—"),
                  ("Not applicable", ", ".join(s.get("not_applicable", [])) or "—"),
                  ("Issues", f"{s['issues']}: fix {s['by_action']['fix']}, confirm {s['by_action']['confirm']}, harmless {s['by_action']['ok']}"),
+                 *((t["title"], f"fix {t['fix']}, confirm {t['confirm']}, harmless {t['ok']}") for t in s["by_track"].values()),
                  ("Predicted symptoms", s["symptoms"])]:
         ws.append([k, v])
         ws.cell(ws.max_row, 1).font = BOLD
@@ -98,20 +100,20 @@ def render(r):
     rows = []
     for i in r["issues"]:
         by_file = "\n".join(f"{f}: {m}" for f, m in i["measured_by_file"].items())
-        rows.append([i["id"], i["category"], i["classification"], i["summary"], ACTION_LABEL[i["action"]],
+        rows.append([i["id"], TRACKS[i["track"]][0], i["cause"], i["category"], i["classification"], i["summary"], ACTION_LABEL[i["action"]],
                      i["severity"].title(), i["judgment"], i["expected"],
                      i["measured"] + (f"\n{by_file}" if by_file else ""), i["basis"], len(i["files"]),
                      i["files_summary"], "\n".join(i["files"]), ", ".join(i["glyphs"][:150]) + (" …" if i["glyph_count"] > 150 else ""),
                      i["fix"], ", ".join(i["symptoms"]), i["status"], i["comment"], i["first_seen"], i["last_seen"], i["key"], i["tracker"]])
-    ws = _sheet(wb, "Issues", ["No.", "Cat.", "Classification", "Issue (summary)", "Action", "Severity", "Judgment",
+    ws = _sheet(wb, "Issues", ["No.", "Track", "Cause", "Cat.", "Classification", "Issue (summary)", "Action", "Severity", "Judgment",
                                "Expected", "Measured", "Basis for comparison", "Files", "Files (summary)", "Applicable files",
                                "Glyphs / code points", "Suggested fix direction", "Symptoms", "Status", "Comment",
                                "First seen", "Last seen", "Key", "Text for a tracker"],
-                rows, (7, 5, 34, 46, 9, 9, 8, 26, 34, 46, 6, 24, 46, 46, 46, 10, 12, 30, 11, 11, 30, 70),
-                wrap=(3, 4, 8, 9, 10, 12, 13, 14, 15, 22), freeze="E2")
+                rows, (7, 20, 18, 5, 34, 46, 9, 9, 8, 26, 34, 46, 6, 24, 46, 46, 46, 10, 12, 30, 11, 11, 30, 70),
+                wrap=(5, 6, 10, 11, 12, 14, 15, 16, 17, 24), freeze="G2")
     for row in ws.iter_rows(min_row=2):
-        action = next(k for k, v in ACTION_LABEL.items() if v == row[4].value)
-        row[4].fill = FILL[action]
+        action = next(k for k, v in ACTION_LABEL.items() if v == row[6].value)
+        row[6].fill = FILL[action]
         for c in row:
             if c.alignment != WRAP:
                 c.alignment = TOP

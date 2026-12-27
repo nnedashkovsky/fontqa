@@ -705,12 +705,14 @@ function slug(s) { return String(s || "fonts").replace(/[^A-Za-z0-9]+/g, "-").re
 
 function renderInspection(out) {
   const r = out.issues, s = r.summary;
+  const main = (a) => s.by_track.text[a] + s.by_track.menu[a];  // what readers and menus show; release details are counted apart
   const base = `${slug(r.title)}-${r.date}${r.scope && r.scope.partial ? "-partial" : ""}`;
   $("#insp-result").innerHTML = `
     <div class="insp-sum">
-      <span><b class="fix">${s.by_action.fix}</b> fix</span>
-      <span><b class="confirm">${s.by_action.confirm}</b> confirm</span>
-      <span><b>${s.by_action.ok}</b> harmless</span>
+      <span><b class="fix">${main("fix")}</b> fix</span>
+      <span><b class="confirm">${main("confirm")}</b> confirm</span>
+      <span><b>${main("ok")}</b> harmless</span>
+      <span><b>${s.by_track.release.fix + s.by_track.release.confirm + s.by_track.release.ok}</b> release details</span>
       <span><b>${s.symptoms}</b> predicted symptoms</span>
       <span class="muted">${r.level === "designer" ? "Designer" : "Engineer"} level · ${r.checks.length} checks · ${r.inventory.files} files${r.errors.length ? ` · <span style="color:var(--warn)">${r.errors.length} check errors</span>` : ""}</span>
     </div>

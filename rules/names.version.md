@@ -5,7 +5,7 @@ summary: Name ID 5 starts with "Version X.YYY", and that number equals head.font
 category: F
 level: engineer
 severity: low
-action: fix
+action: confirm
 applies: All fonts, web fonts included.
 related: names.family_consistent
 sources:

@@ -43,7 +43,7 @@ Windows groups fonts into menu items by ID 1 and links them with ID 2 and the st
 | Bold | off | on | off | on | off |
 | Bold Italic | off | on | on | on | on |
 
-Each kind of mismatch is reported separately, with the bits that disagree.
+Each kind of mismatch is reported separately, with the bits that disagree. If the only one is that a Regular does not set its REGULAR bit, nothing is linked wrongly and the result is **Confirm**, low.
 
 ## When it does not apply
 

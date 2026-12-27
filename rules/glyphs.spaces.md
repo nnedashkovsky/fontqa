@@ -23,14 +23,14 @@ Three kinds of space must have the widths Unicode gives them:
 ## Why it matters
 
 - Word processors insert no-break spaces automatically: in French before "?" and "!", between a number and its unit, after short words. If it is wider or narrower than the space, the text gets uneven gaps exactly in those places.
-- Zero-width characters are inserted by keyboards and apps to control joining and line breaks. With a width, they leave visible gaps in the middle of words.
+- Zero-width characters are inserted by keyboards and apps to control joining and line breaks. Current browsers and macOS ignore the width the font gives them; an old program may not.
 - The figure space is used to align numbers in columns; at the wrong width, columns go out of line.
 
 ## How it is checked
 
 1. If both exist, the widths of U+0020 and U+00A0 are compared → **medium** if they differ.
-2. Each of U+200B, U+200C, U+200D, U+2060, U+FEFF that exists must have width 0 → **low** otherwise.
-3. If U+2007 and the digit 0 exist, the figure space is compared with the zero — the zero as the `tnum` feature produces it, if the font has one → **low** if they differ.
+2. Each of U+200B, U+200C, U+200D, U+2060, U+FEFF that exists should have width 0. Otherwise it is **Harmless**: Chromium and macOS give them no width whatever the font says (measured).
+3. If U+2007 and the digit 0 exist, the figure space is compared with the zero — the zero as the `tnum` feature produces it, if the font has one → **Confirm**, low, if they differ.
 
 ## When it does not apply
 

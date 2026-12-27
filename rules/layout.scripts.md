@@ -1,7 +1,7 @@
 ---
 id: layout.scripts
 title: Scripts of the character set are registered
-summary: Every script the font really covers (10 letters or more) has its own record in the OpenType layout tables GSUB and GPOS.
+summary: Text in every script the font covers gets the features the font has.
 category: D
 level: engineer
 severity: medium
@@ -21,13 +21,14 @@ OpenType features are organised by script: the layout tables list Latin (`latn`)
 
 A shaping engine first decides the script of the text, then looks up that script's features. If the script has no record, the engine falls back to the default (`DFLT`) — which usually works for plain kerning, but loses everything **language-specific**: localised forms for Bulgarian, Serbian or Romanian (`locl`), language-specific features in Chinese or Japanese text, and sometimes all features in apps that do not use the fallback.
 
-The result is **Confirm**: a font may deliberately treat a small set of letters through DFLT.
-
 ## How it is checked
 
-1. The font's letters are counted by script.
-2. For every script with **10 letters or more**, the OpenType script tag is looked up (Latin → `latn`, Cyrillic → `cyrl`…).
-3. If GSUB or GPOS exists but does not list that tag, it is reported, with the table that lacks it.
+1. The font's letters are counted by script. For every script with **10 letters or more**, the OpenType script tag is looked up (Latin → `latn`, Cyrillic → `cyrl`…).
+2. If GSUB or GPOS has no record for that tag, the features of `DFLT` are compared with those the other scripts have.
+3. `DFLT` lacks some of them, or does not exist → **Confirm**, naming the features this script may lose.
+4. `DFLT` has them all → one **Harmless** line for all such scripts.
+
+`aalt` and features that belong to one script by nature (`locl`, `init`, `half`…) are not compared.
 
 ## When it does not apply
 
