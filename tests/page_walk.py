@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """A visitor's way through the page: drop fonts, read the verdict, move by keyboard, copy, filter, use a phone.
 
-    python tests/page_walk.py [chromium | webkit | firefox] [--shots folder]
+    python tests/page_walk.py [chromium | webkit | firefox] [--shots folder] [--only first | watched | dropped]
 
 Uses the site as it is published and a font broken on purpose. With --shots it leaves pictures of the page and the
 report (light, dark, phone), so a change of the look can be seen next to the previous one.
@@ -9,6 +9,7 @@ Needs what tests/browser_parity.py needs.
 """
 
 import argparse
+import json
 import os
 import shutil
 import sys
@@ -19,7 +20,9 @@ sys.path[:0] = [HERE, os.path.dirname(HERE)]
 
 import build_site  # noqa: E402
 from browser_parity import serve  # noqa: E402
+import faults  # noqa: E402
 import fontkit as fk  # noqa: E402
+import sketch  # noqa: E402
 import ufokit as uk  # noqa: E402
 from test_bench import ALTS, KERNING, SWAPS  # noqa: E402
 from test_checks import W, one  # noqa: E402
@@ -247,10 +250,210 @@ def walk_changes(page, old, new, shot):
     return bad
 
 
+# a folder of the browser's own file system in the place of one on the disk: its handles are of the same kind
+EXPORT = """async ([url, names]) => {
+  const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle("Exports", { create: true });
+  for (const name of names) {
+    const out = await (await dir.getFileHandle(name, { create: true })).createWritable();
+    await out.write(await (await fetch(url + name)).arrayBuffer());
+    await out.close();
+  }
+  window.showDirectoryPicker = async () => dir;
+}"""
+
+
+def exports(site):
+    """Three exports of a drawn family: with a defect, with another one in its place, and sound. Returns {folder: [file names]}."""
+    first = sketch.family(os.path.join(site, "exports", "sound"))
+    for name, defects in (("one", ("doubled", "figure_left_out")), ("two", ("doubled", "kern_lost", "brackets"))):
+        folder = os.path.join(site, "exports", name)
+        os.makedirs(folder)
+        for path, rel in faults.plant_many(defects, first, "Bold", folder):
+            if not os.path.samefile(os.path.dirname(path), folder):
+                shutil.copy(path, os.path.join(folder, rel))
+    return {n: sorted(os.listdir(os.path.join(site, "exports", n))) for n in ("one", "two", "sound")}
+
+
+def walk_daily(page, url, site, made, watched, shot):
+    """A day of work: export, look, decide, export again. `watched`: the browser lets a page watch a folder; else it is dropped again."""
+    bad = []
+
+    def expect(what, value):
+        print("ok  " if value else "FAIL", what)
+        if not value:
+            bad.append(what)
+
+    page.on("pageerror", lambda e: expect(f"no script error ({e})", False))
+    page.set_viewport_size({"width": 1280, "height": 900})
+    page.goto(url)
+    page.wait_for_function("document.body.innerText.includes('ready ·')", timeout=240_000)
+    page.evaluate("Object.assign(window.checker.watcher, { every: 300, told: 300, settle: 150, patience: 800 })")
+    f = page.frame_locator("#report-frame")
+    issue = lambda check: f.locator(f".issue[data-rule='{check}']")
+
+    def export(name):
+        if watched:
+            page.evaluate(EXPORT, [f"/exports/{name}/", made[name]])
+        else:  # the same folder name each time, as a person drops it
+            here = os.path.join(os.path.dirname(site), "Exports")
+            shutil.rmtree(here, ignore_errors=True)
+            shutil.copytree(os.path.join(site, "exports", name), here)
+            page.set_input_files("#in-dir", here)
+
+    # ---- the first export
+    page.click("[data-level=engineer]")
+    export("one")
+    if watched:
+        page.click("#pick-dir")
+    page.wait_for_selector("#report-frame", timeout=240_000)
+    issue("outline.stray").first.wait_for(timeout=60_000)
+    if watched:
+        expect("the folder is watched", page.is_visible("#watch") and page.inner_text("#watch-name") == "Exports" and page.is_checked("#opt-watch"))
+    expect("nothing is called new in the first build", not f.locator(".nw").count() and not f.locator(".sn").count())
+
+    # ---- a decision
+    issue("outline.stray").first.evaluate("d => { document.querySelectorAll('.issue[open]').forEach((x) => { x.open = false; }); d.open = true; }")
+    fixes = int(f.locator(".vc .fix").first.inner_text())
+    issue("outline.stray").first.locator(".db input").fill("a shadow of the logo")
+    issue("outline.stray").first.locator("[data-d=accept]").click()
+    f.locator(".settled .issue[data-rule='outline.stray']").wait_for(state="attached", timeout=30_000)
+    expect("an accepted finding leaves the counts", int(f.locator(".vc .fix").first.inner_text()) == fixes - 1)
+    expect("the next finding is open in its place", f.locator(".issue[open]").count() == 1 and f.locator(".settled .issue[open]").count() == 0)
+    expect("the page says what was done", "Accepted" in page.inner_text("#toast"))
+    page.click("#toast button")
+    f.locator(".cause > .issue[data-rule='outline.stray']").first.wait_for(timeout=30_000)
+    page.wait_for_function("!document.querySelector('#report-next')")
+    expect("and takes it back", not f.locator(".settled").count())
+    issue("outline.stray").first.locator("summary").first.focus()
+    page.keyboard.press("a")
+    f.locator(".settled .issue[data-rule='outline.stray']").wait_for(state="attached", timeout=30_000)
+    page.wait_for_function("!document.querySelector('#report-next')")
+    expect("A on the keyboard accepts too", "1 settled" in page.text_content("#dec-count"))
+    shot("daily-decided")
+
+    # ---- the second export: one style has changed
+    page.click("#tab-inventory")
+    export("two")
+    page.wait_for_function("document.title.includes('new')", timeout=60_000)
+    expect("the tab stays where it was", page.is_visible("#inventory") and not page.is_visible("#report-view"))
+    page.click("#tab-report")
+    page.wait_for_function("!document.querySelector('#report-next')")
+    head = f.locator(".sn").first.inner_text()
+    expect("the report says what the build brought", "1 file changed (" in head and "1 new" in head and "1 gone" in head)
+    expect("the new finding is marked", issue("layout.kern_family").locator(".nw").first.inner_text() == "new")
+    expect("the decision holds in the next build", f.locator(".settled .issue[data-rule='outline.stray']").count() == 1)
+    shot("daily-new")
+
+    # ---- the builds
+    f.locator(".chg").click()
+    page.wait_for_selector("#changes-frame", timeout=120_000)
+    expect("the report leads to what changed in the fonts", page.is_visible("#changes") and page.frame_locator("#changes-frame").locator(".warn-row", has_text="erning").count() >= 1)
+    expect("both builds are in the list", page.locator(".bl-row").count() == 2 and page.locator(".bl-row.here").count() == 1)
+    page.wait_for_function("!document.querySelector('#bl-find').hidden", timeout=60_000)
+    page.fill("#bl-q", "Tc")
+    page.click("#bl-find button")
+    page.wait_for_selector(".bl-step, #bl-found p:not(.muted)", timeout=30_000)
+    expect("the history of a pair says when it was lost", "kerning -60 → 0" in page.inner_text("#bl-found") and "Bold" in page.inner_text("#bl-found"))
+    shot("daily-builds")
+    page.fill("#bl-q", "ABC")
+    page.click("#bl-find button")
+    page.wait_for_selector("#bl-found .note")
+    expect("a question that is no glyph is answered in words", "one character or two" in page.inner_text("#bl-found"))
+
+    # ---- a rule off, a limit
+    page.click("#tab-report")
+    issue("layout.kern_family").first.evaluate("d => d.open = true")
+    issue("layout.kern_family").first.locator("[data-d=off]").click()
+    page.wait_for_function("document.querySelector('#dec-count').textContent.includes('1 rule off')", timeout=30_000)
+    f.locator("section", has_text="Switched off for this project").first.wait_for(state="attached", timeout=60_000)
+    page.wait_for_function("!document.querySelector('#report-next')")
+    expect("a rule switched off is not run", not issue("layout.kern_family").count())
+    page.evaluate("document.querySelector('#setup').open = true; document.querySelector('#decided').open = true")
+    page.click("#dec-list [data-on]")
+    issue("layout.kern_family").first.wait_for(state="attached", timeout=60_000)
+    expect("and on again it runs", "rule off" not in page.text_content("#dec-count"))
+    page.fill("[data-limit='outline.extrema']", "10")
+    page.press("[data-limit='outline.extrema']", "Tab")
+    page.wait_for_function("document.querySelector('#dec-count').textContent.includes('1 limit')", timeout=30_000)
+    f.locator(".verdict", has_text="limits of its own").wait_for(timeout=60_000)
+    shot("daily-project")
+
+    # ---- the file beside the fonts
+    if watched:
+        page.click("#dec-save")
+        page.wait_for_function("document.querySelector('#toast').innerText.includes('Saved into Exports')")
+        kept = page.evaluate("""async () => {
+          const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle("Exports");
+          return JSON.parse(await (await (await dir.getFileHandle("fontqa-decisions.json")).getFile()).text());
+        }""")
+    else:
+        with page.expect_download() as d:
+            page.click("#dec-save")
+        kept = json.loads(open(d.value.path(), encoding="utf-8").read())
+    expect("the decisions are a file", [x["check"] for x in kept["decisions"]] == ["outline.stray"] and kept["limits"] == {"outline.extrema": 10})
+
+    # ---- a file out of the set and back
+    page.click("#tab-inventory")
+    page.locator("#inventory .chip").first.click()
+    page.click("#dr-out")
+    page.wait_for_function("window.checker.state.target.length === 3", timeout=30_000)
+    page.click("#toast button")
+    page.wait_for_function("window.checker.state.target.length === 4", timeout=30_000)
+    page.wait_for_function("!window.checker.state.busy")
+    page.click("#tab-changes")
+    page.wait_for_function("document.querySelectorAll('.bl-row').length", timeout=30_000)
+    expect("a set with a file taken out is no build", page.locator(".bl-row").count() == 2)
+
+    # ---- settings as a link
+    page.evaluate(CATCH_COPY)
+    page.evaluate("document.querySelector('#setup').open = true")
+    page.click("#copy-link")
+    page.wait_for_function("window.__copied")
+    link = page.evaluate("window.__copied")
+    expect("the link has the settings and no name", "level=engineer" in link and "limit=outline.extrema:10" in link and "ketch" not in link)
+
+    # ---- the next day
+    page.goto("about:blank")
+    page.goto(link)
+    page.wait_for_function("document.body.innerText.includes('ready ·')", timeout=240_000)
+    page.evaluate("Object.assign(window.checker.watcher, { every: 300, told: 300, settle: 150, patience: 800 })")
+    if watched:
+        page.wait_for_selector("#pick-last:not([hidden])")
+        expect("the folder is one click away", page.inner_text("#pick-last") == "Open Exports again")
+        page.click("#pick-last")
+    else:
+        export("two")
+    page.wait_for_selector("#report-frame", timeout=240_000)
+    f.locator(".settled .issue[data-rule='outline.stray']").wait_for(state="attached", timeout=60_000)
+    expect("the decisions are still there", "1 settled" in page.text_content("#dec-count") and "1 limit" in page.text_content("#dec-count"))
+    page.click("#tab-changes")
+    page.wait_for_function("document.querySelectorAll('.bl-row').length === 2", timeout=30_000)
+    page.locator(".bl-row [data-with]").first.click()
+    page.wait_for_selector("#changes-frame", timeout=120_000)
+    expect("a build of yesterday is compared by its measurements", "changed" in page.inner_text("#ch-state"))
+    export("sound")
+    page.wait_for_function("document.title.startsWith('all fine') || document.title.includes('to confirm') || document.title.includes('to fix')", timeout=60_000)
+    page.wait_for_function("document.querySelectorAll('.bl-row').length === 3", timeout=60_000)
+    page.wait_for_function("document.querySelector('#ch-state').innerText.includes('changed')", timeout=60_000)
+    page.click("#tab-report")
+    page.wait_for_function("!document.querySelector('#report-next')")
+    expect("what is mended is called gone", "gone" in f.locator(".sn").first.inner_text())
+    shot("daily-mended")
+    page.set_viewport_size({"width": 390, "height": 844})
+    for tab in ("report", "changes"):
+        page.click(f"#tab-{tab}")
+        page.wait_for_timeout(300)
+        expect(f"{tab}: nothing sticks out on a phone", page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
+        shot(f"daily-phone-{tab}")
+    page.set_viewport_size({"width": 1280, "height": 900})
+    return bad
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("browser", nargs="?", default="chromium", choices=("chromium", "webkit", "firefox"))
     ap.add_argument("--shots", help="folder for the pictures")
+    ap.add_argument("--only", choices=("first", "watched", "dropped"), help="a part of the walk: a first visit, or a day of work with the folder watched or dropped again")
     args = ap.parse_args()
     from playwright.sync_api import sync_playwright
 
@@ -272,10 +475,18 @@ def main():
             browser = getattr(p, args.browser).launch()
             page = browser.new_page(viewport={"width": 1280, "height": 900}, color_scheme="light")
             shot = lambda name: args.shots and page.screenshot(path=os.path.join(args.shots, f"{args.browser}-{name}.png"), full_page=name != "start")
-            bad = walk(page, f"http://127.0.0.1:{server.server_address[1]}/web/", os.path.join(tmp, "Desktop", "Bad-Regular.ttf"), shot)
-            bad += walk_bench(page, fonts, shot)
-            bad += walk_source(page, project, shot)
-            bad += walk_changes(page, *builds, shot)
+            url, bad = f"http://127.0.0.1:{server.server_address[1]}/web/", []
+            if args.only in (None, "first"):
+                bad += walk(page, url, os.path.join(tmp, "Desktop", "Bad-Regular.ttf"), shot)
+                bad += walk_bench(page, fonts, shot)
+                bad += walk_source(page, project, shot)
+                bad += walk_changes(page, *builds, shot)
+            made = exports(site) if args.only != "first" else None
+            for watched in (True, False) if args.browser == "chromium" else (False,):  # only Chrome and its relatives let a page watch a folder
+                if args.only in (None, "watched" if watched else "dropped"):
+                    print("a watched folder" if watched else "the folder dropped again")
+                    page = browser.new_context(viewport={"width": 1280, "height": 900}, color_scheme="light").new_page()  # nothing is remembered yet
+                    bad += walk_daily(page, url, site, made, watched, shot)
             browser.close()
         server.shutdown()
     finally:

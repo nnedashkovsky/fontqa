@@ -1,6 +1,7 @@
 /* The Inventory tab: families, styles, files, and the raw facts of one file. */
 
 import { $, SAMPLE, esc, state } from "./base.js";
+import { removeFromTarget } from "./target.js";
 
 export function renderInventory() {
   const inv = state.results.inventory;
@@ -50,6 +51,7 @@ $("#inventory").addEventListener("click", (e) => {
   const facts = state.results.inventory.files.find((f) => f.path === chip.dataset.path);
   const f = state.target.find((x) => x.path === chip.dataset.path);
   showDrawer(chip.dataset.path, { browser_load: f && f.ots, ...facts });
+  $("#dr-out").onclick = () => { closeDrawer(); removeFromTarget(chip.dataset.path); };
 });
 function showDrawer(title, obj) {
   $("#dr-title").textContent = title;

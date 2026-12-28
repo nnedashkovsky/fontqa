@@ -16,6 +16,7 @@ light and dark themes, filters issues in place, and prints to PDF.
 import html
 
 from . import VERSION, levels, report_coverage, report_figures
+from .decisions import KINDS
 from .rules import RULES_URL, markdown
 
 ACTION_LABEL = {"fix": "Fix", "confirm": "Confirm", "ok": "Harmless"}
@@ -67,7 +68,7 @@ def render(r, specimen="", attachments=()):
   <div class="sub">{e(r['date'])} · {e(levels.name(level))} level{(" · " + e(scope_text(r))) if scope_text(r) else ""} · {r['inventory']['files']} file{'s' if r['inventory']['files'] != 1 else ''} · Font QA core {e(r['environment']['core'])}</div></div>
   <div class="ctl"><button type="button" class="theme" id="theme" aria-label="Colour theme">auto</button></div>
 </header>""")
-    parts.append(_verdict(s["verdict"], bool(r.get("not_verified"))))
+    parts.append(_verdict(s["verdict"], bool(r.get("not_verified")), _since(r)))
 
     # ---- findings
     filt = "".join(f'<button type="button" aria-pressed="false" data-f="action:{a}">{ACTION_LABEL[a]}</button>' for a in ("fix", "confirm", "ok"))
@@ -77,8 +78,11 @@ def render(r, specimen="", attachments=()):
         filt += ('<select id="cat" aria-label="Category"><option value="">All categories</option>'
                  + "".join(f'<option value="{c}">{e(cats[c])}</option>' for c in found) + "</select>")
     tools = f"""<div class="filters" role="group" aria-label="Show only">{filt}<input id="q" type="search" placeholder="Search findings, files, glyphs" aria-label="Search findings, files, glyphs">
-<button type="button" id="openall">Open all</button></div><p class="keys">↑ ↓ move between findings, Enter opens one</p>""" if issues else ""
-    parts.append(f"""<section class="findings"><h2>Findings <span class="count">{len(issues)}</span></h2>{tools}
+<button type="button" id="openall">Open all</button></div><p class="keys">↑ ↓ move between findings, Enter opens one<span class="inpage" hidden>, A accepts it, F calls it a false alarm, X puts it on the list to fix</span></p>""" if issues else ""
+    if r.get("since") and (r["since"]["new"] or r["since"]["more"]):
+        filt_new = '<button type="button" aria-pressed="false" data-f="since:1">New</button>'
+        tools = tools.replace('<button type="button" aria-pressed="false" data-f="action:fix">', filt_new + '<button type="button" aria-pressed="false" data-f="action:fix">', 1)
+    parts.append(f"""<section class="findings"><h2>Findings <span class="count">{s['issues']}</span></h2>{tools}
 <div id="issues">{_tracks(r) or '<p class="muted">No findings.</p>'}</div><p class="muted" id="none" hidden>Nothing matches.</p></section>""")
 
     # ---- summary matrix
@@ -92,7 +96,7 @@ def render(r, specimen="", attachments=()):
         passed_html = ("<br>".join(f"{e(x['title'])}" + (f" <span class='meas'>— {e(x['measured'])}</span>" if x.get("measured") else "")
                                    for x in detail) if detail else e("; ".join(passed)))
         flagged = "<br>".join(
-            f"<span class='fl {e(x['action'])}'>{e(x['title'])}</span> "
+            f"<span class='fl {'done' if x.get('settled') else e(x['action'])}'>{e(x['title'])}</span> "
             + " ".join(f"<a href='#{e(i)}'>{e(i)}</a>" for i in x["issues"]) for x in b.get("flagged", []))
         rows.append(f"""<tr><td><b>{e(cat)}</b> {e(name)}</td><td class="n fix">{b['fix'] or ''}</td><td class="n confirm">{b['confirm'] or ''}</td>
 <td class="n">{b['ok'] or ''}</td><td class="n">{b['symptoms'] or ''}</td><td class="n muted">{b['checks']}</td>
@@ -108,6 +112,9 @@ def render(r, specimen="", attachments=()):
         extra += "<h3>Known behaviour of systems and applications (not font faults)</h3><ul class='ext'>" + "".join(
             f"<li><b>{e(x['id'])} {e(x['title'])}</b> <span class='muted'>({e(x['environment'])}, {x['file_count']} file{'s' if x['file_count'] != 1 else ''})</span><br>{e(x['text'])}</li>"
             for x in r["external"]) + "</ul>"
+    if r.get("off"):
+        extra += "<h3>Switched off for this project</h3><ul class='ext'>" + "".join(
+            f"<li><b>{e(d['title'])}</b> <code>{e(d['check'])}</code>{' — ' + e(d['why']) if d['why'] else ''}{' <span class=muted>(' + e(d['on']) + ')</span>' if d['on'] else ''}</li>" for d in r["off"]) + "</ul>"
     if r.get("not_verified"):
         extra += "<h3 id='limits'>What this report does not cover</h3><ul class='ext'>" + "".join(f"<li>{e(x)}</li>" for x in r["not_verified"]) + "</ul>"
     parts.append(f"""<section><h2>What was checked</h2>
@@ -195,7 +202,46 @@ def _lineages(d):
     return " · ".join(parts)
 
 
-def _verdict(v, limits):
+def _some(names, n=4):
+    return ", ".join(names[:n]) + (f" and {len(names) - n} more" if len(names) > n else "")
+
+
+def _items(more, n=30):
+    """'Bold: Ж ф' for what is new in each style."""
+    alike = {}
+    for style, items in more.items():
+        alike.setdefault(tuple(items), []).append(style)
+    return "; ".join(f"<b>{e(_some(styles, 3))}</b>: {e(_some(list(items), n))}" for items, styles in alike.items())
+
+
+def _since(r):
+    """What the last build brought: the lines under the verdict."""
+    out, x, plural = "", r.get("since"), lambda k, word: f"{k} {word}{'' if k == 1 else 's'}"
+    if x:
+        f = x["files"]
+        files = [plural(len(f[k]), "file") + f" {word}" + (f" ({e(_some([p.rsplit('/', 1)[-1] for p in f[k]], 3))})" if k == "changed" else "")
+                 for k, word in (("changed", "changed"), ("added", "added"), ("gone", "not here now")) if f[k]]
+        found = [f"<b class='fix'>{len(x['new'])}</b> new"] * bool(x["new"]) + [f"<b class='confirm'>{len(x['more'])}</b> grown"] * bool(x["more"])
+        gone = [g for g in x["gone"] if not g["settled"]]
+        if gone:
+            found.append(f"<b class='okc'>{len(gone)}</b> gone")
+        out += (f"<p class='sn'>Since the build of {e(x['when'])}: {', '.join(files) or 'the same files'}. "
+                + (f"Findings: {', '.join(found)}." if found else "No finding came or went.")
+                + " <button type='button' class='chg' hidden>What changed in the fonts</button></p>")
+        if gone:
+            rows = "".join(f"<li><span class='tag {g['action']}'>{ACTION_LABEL[g['action']]}</span> {e(g['summary'])}</li>" for g in gone)
+            out += f"<details class='gone'><summary>What is gone</summary><ul class='ext'>{rows}</ul></details>"
+        if x["core"]:
+            out += f"<p class='sn muted'>That report was made by Font QA {e(x['core'])}: a finding may be new because the tool has learned to see it.</p>"
+        if x["unasked"]:
+            out += f"<p class='sn muted'>{plural(x['unasked'], 'finding')} of checks that did not run then {'is' if x['unasked'] == 1 else 'are'} not called new.</p>"
+    done = [d for d in (r.get("decided") or {}).get("unused", []) if d["decision"] == "todo"]
+    if done:
+        out += f"<p class='sn'>From the list to fix, <b class='okc'>{len(done)}</b> {'is' if len(done) == 1 else 'are'} done: {e('; '.join(d['summary'] for d in done[:4]))}{f' and {len(done) - 4} more' if len(done) > 4 else ''}.</p>"
+    return out
+
+
+def _verdict(v, limits, news=""):
     counts = [f"<a href='#track-text'><b class='{a}'>{v[k]}</b> {label}</a>" for a, k, label in
               (("fix", "fix", "to fix"), ("confirm", "confirm", "to confirm"), ("ok", "ok", "harmless")) if v[k]]
     if v["release"]:
@@ -203,23 +249,26 @@ def _verdict(v, limits):
     notes = "".join(f"<li>{e(x)}</li>" for x in v["limits"])
     more = "<a href='#limits'>What this report does not cover</a>" if limits else ""
     return f"""<section class="verdict v-{v['state']}" aria-label="Verdict"><p class="vt">{e(v['title'])}</p>
-<div class="vc">{''.join(counts)}</div>{f'<ul class="vl">{notes}</ul>' if notes else ''}{f'<p class="vm">{more}</p>' if more else ''}</section>"""
+<div class="vc">{''.join(counts)}</div>{news}{f'<ul class="vl">{notes}</ul>' if notes else ''}{f'<p class="vm">{more}</p>' if more else ''}</section>"""
 
 
 def _tracks(r):
     """The issues by track, inside a track by cause; the last track is folded: it says nothing about the text."""
     out = []
-    first = next((i["id"] for i in r["issues"] if i["track"] != "release" and i["action"] != "ok"), None)
+    first = next((i["id"] for i in r["issues"] if i["track"] != "release" and i["action"] != "ok" and not i["settled"]), None)
     for key, t in r["summary"]["by_track"].items():
         rows = [i for i in r["issues"] if i["track"] == key]
         if not rows:
             continue
-        causes = []
-        for i in rows:  # causes in the order of their worst finding
+        causes, live, settled = [], [i for i in rows if not i["settled"]], [i for i in rows if i["settled"]]
+        for i in live:  # causes in the order of their worst finding
             if i["cause"] not in causes:
                 causes.append(i["cause"])
-        body = "".join(f"<div class='cause'><h4>{e(c)}</h4>" + "".join(_issue(i, r, i["id"] == first) for i in rows if i["cause"] == c) + "</div>" for c in causes)
-        counts = ", ".join(f"{t[a]} {ACTION_LABEL[a].lower()}" for a in ACTION_LABEL if t[a])
+        body = "".join(f"<div class='cause'><h4>{e(c)}</h4>" + "".join(_issue(i, r, i["id"] == first) for i in live if i["cause"] == c) + "</div>" for c in causes)
+        if settled:
+            body += (f"<details class='settled'><summary>Settled <span class='count'>{len(settled)}</span></summary><div class='cause'>"
+                     + "".join(_issue(i, r, False) for i in settled) + "</div></details>")
+        counts = ", ".join([f"{t[a]} {ACTION_LABEL[a].lower()}" for a in ACTION_LABEL if t[a]] + [f"{len(settled)} settled"] * bool(settled))
         head = f"<b>{e(t['title'])}</b> <span class='count'>{counts}</span><span class='muted'>{e(t['about'])}</span>"
         out.append(f"<details class='track' id='track-{key}'{'' if key == 'release' else ' open'}><summary>{head}</summary>{body}</details>")
     return "".join(out)
@@ -261,6 +310,25 @@ def _values(i, r):
     return f"<div class='scroll vals'><table class='data'><tr><th>File</th>{head}</tr>{body}</table></div>{more}"
 
 
+DECIDE = (("accept", "Accept", "It is meant so. The finding comes back when there is more of it"),
+          ("false", "False alarm", "The rule is wrong here. The finding comes back when there is more of it"),
+          ("todo", "Will fix", "Stays in the list, marked, until it is gone"),
+          ("off", "Switch the rule off", "This check is not run for this project any more"))
+
+
+def _decision(i):
+    """What was decided about the finding, and, inside the page, the buttons to decide."""
+    d, said = i["decision"], ""
+    if d:
+        said = f"<b>{KINDS[d['decision']]}</b>{' on ' + e(d['on']) if d['on'] else ''}{': ' + e(d['note']) if d['note'] else ''}"
+        if d["more"]:
+            said += f"<span class='mo'>Open again, there is more now. {_items(d['more'])}</span>"
+    taken = "<button type='button' data-d=''>Take back</button>" if d else ""
+    buttons = "".join(f"<button type='button' data-d='{k}' title='{e(tip)}'{' class=on' if d and d['decision'] == k and not d['more'] else ''}>{e(name)}</button>" for k, name, tip in DECIDE)
+    return (f"<div class='dc'>{f'<p>{said}</p>' if said else ''}<div class='db' hidden>"
+            f"<input type='text' maxlength='500' placeholder='Reason, if you like' aria-label='Reason' value='{e(d['note']) if d else ''}'>{buttons}{taken}</div></div>")
+
+
 def _issue(i, r, opened):
     files = i["files"]
     by_file = i["measured_by_file"]
@@ -291,11 +359,17 @@ def _issue(i, r, opened):
     # seen only inside the page: it opens these glyphs on the Test page
     bench = (f"<button type='button' class='bn' hidden data-check='{e(i['check'])}' data-file='{e(files[0])}'>Show on the test page</button>"
              if files and (copy or i["check"] in ON_BENCH) else "")
-    return f"""<details class="issue a-{i['action']}" id="{e(i['id'])}" data-action="{i['action']}" data-severity="{i['severity']}" data-category="{i['category']}" data-search="{e(search)}"{' open' if opened else ''}>
-<summary><span class="no">{e(i['id'])}</span><span class="tag {i['action']}">{ACTION_LABEL[i['action']]}</span><span class="st">{e(i['summary'])}</span>{report_figures.minis(i)}<span class="fs">{e(i['files_summary'])}</span></summary>
-<div class="body">{report_figures.tiles(i)}{_values(i, r)}
+    d, new = i["decision"], i["since"]
+    tag = f'<span class="tag {i["action"]}">{ACTION_LABEL[i["action"]]}</span>' if not i["settled"] else f'<span class="tag done">{KINDS[d["decision"]]}</span>'
+    marks = "<span class='nw'>new</span>" if new and new["state"] == "new" else f"<span class='nw'>+{sum(map(len, new['more'].values()))}</span>" if new else ""
+    marks += f"<span class='nw td'>{'open again' if d['more'] else KINDS[d['decision']].lower()}</span>" if d and not i["settled"] else ""
+    grown = f"<p class='grown'>New since the last build: {_items(new['more'])}</p>" if new and new["more"] else ""
+    return f"""<details class="issue a-{'done' if i['settled'] else i['action']}" id="{e(i['id'])}" data-key="{e(i['key'])}" data-rule="{e(i['check'])}" data-action="{i['action']}" data-severity="{i['severity']}" data-category="{i['category']}" data-since="{1 if new else 0}" data-search="{e(search)}"{' open' if opened else ''}>
+<summary><span class="no">{e(i['id'])}</span>{tag}<span class="st">{e(i['summary'])}{marks}</span>{report_figures.minis(i)}<span class="fs">{e(i['files_summary'])}</span></summary>
+<div class="body">{grown}{report_figures.tiles(i)}{_values(i, r)}
 <div class="acts">{take}<button type="button" class="cp" data-text="{e(i['tracker'])}" title="{e(i['tracker'])}">Copy for a tracker</button>
 {bench}<a class="rl" target="_blank" rel="noopener" href="{RULES_URL}#{e(i['check'])}">About this rule</a></div>
+{_decision(i)}
 <table class="kv">
 <tr><th>Measured</th><td>{measured}</td></tr>
 <tr><th>Expected</th><td>{e(i['expected'])}</td></tr>
@@ -307,7 +381,7 @@ def _issue(i, r, opened):
 <tr><th>Files</th><td><div class="paths">{'<br>'.join(e(f) for f in files)}</div></td></tr>
 {basis}
 {how}
-<tr><th>Marked</th><td><span class="tag sev-{i['severity']}">{i['severity'].title()}</span> <span class="j">{e(i['judgment'])}</span> <span class="cls l3">{e(i['category'])} · {e(i['classification'])} · <code>{e(i['check'])}</code></span></td></tr>
+<tr><th>Marked</th><td><span class="tag sev-{i['severity']}">{i['severity'].title()}</span> <span class="j">{e(i['judgment'])}</span> <span class="cls l3">{e(i['category'])} · {e(i['classification'])} · <code>{e(i['check'])}</code></span>{f" <span class='muted'>first seen {e(i['first_seen'])}</span>" if i['first_seen'] != r['date'] else ''}</td></tr>
 </table></details></div></details>"""
 
 
@@ -338,6 +412,15 @@ h1{font-family:var(--serif);font-size:38px;font-weight:400;line-height:1.05;marg
 .vc b{font-family:var(--mono);font-size:15px;font-weight:600}
 .vl{margin:10px 0 0;padding-left:18px;font-size:12.5px;color:var(--ink-2)}.vm{margin:8px 0 0;font-size:12.5px}
 .keys{font-size:12px;color:var(--muted);margin:0}
+.sn{margin:10px 0 0;font-size:13px;color:var(--ink-2)}.sn b{font-family:var(--mono)}.gone{margin-top:4px}.gone ul{margin:4px 0 0}
+.chg{font:inherit;font-size:12px;margin-left:6px;padding:1px 9px;border:1px solid var(--line-2);background:var(--surface);color:var(--accent);border-radius:5px;cursor:pointer}.chg:hover{border-color:var(--accent)}
+.nw{display:inline-block;margin-left:8px;padding:0 6px;border-radius:9px;background:var(--accent-soft);color:var(--accent);font-family:var(--mono);font-size:10.5px;font-weight:500;line-height:17px;vertical-align:1px}.nw.td{background:var(--warn-soft);color:var(--warn)}
+.grown,.dc p{font-size:12.5px;margin:0 0 10px;color:var(--ink-2)}.dc p{margin:0 0 8px}.dc .mo{display:block;color:var(--warn)}
+.dc{margin:0 0 12px}.db{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.db input{flex:0 1 240px;min-width:140px;border:1px solid var(--line-2);background:var(--surface);color:var(--ink);border-radius:5px;padding:3px 9px;font:inherit;font-size:12px}
+.db button{font:inherit;font-size:12px;padding:3px 10px;border:1px solid var(--line-2);background:var(--surface);color:inherit;border-radius:5px;cursor:pointer}.db button:hover{border-color:var(--accent);color:var(--accent)}
+.db button.on{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}.db button[data-d=off]{margin-left:auto;color:var(--muted)}.db[aria-busy=true]{opacity:.5;pointer-events:none}
+.settled{margin-top:14px}.settled>summary{font-family:var(--sans);font-size:13px;color:var(--muted)}.settled .count{font-family:var(--mono)}
 .theme{border:1px solid var(--line-2);background:transparent;border-radius:var(--r);padding:3px 8px;font-family:var(--mono);font-size:11px;color:var(--muted);cursor:pointer}
 section{margin-top:30px}
 h2{font-size:10.5px;font-weight:600;letter-spacing:.11em;text-transform:uppercase;color:var(--faint);margin:0 0 10px}
@@ -373,7 +456,7 @@ td.n{font-family:var(--mono);text-align:right;font-variant-numeric:tabular-nums;
 .filters input{flex:1;min-width:200px;border:1px solid var(--line-2);background:var(--surface);color:var(--ink);border-radius:var(--r);padding:4px 10px;font:inherit;font-size:12.5px}
 .issue{background:var(--surface);border:1px solid var(--line);border-left:4px solid var(--line-2);margin-top:-1px}
 .issue:first-of-type{border-radius:var(--r) var(--r) 0 0}.issue:last-child{border-radius:0 0 var(--r) var(--r)}.issue:first-of-type:last-child{border-radius:var(--r)}
-.issue.a-fix{border-left-color:var(--bad)}.issue.a-confirm{border-left-color:var(--warn)}
+.issue.a-fix{border-left-color:var(--bad)}.issue.a-confirm{border-left-color:var(--warn)}.issue.a-done>summary .st{color:var(--muted)}
 .issue>summary{display:grid;grid-template-columns:44px 74px minmax(0,1fr) auto auto;gap:4px 12px;align-items:center;padding:8px 14px 8px 12px;min-height:42px;margin:0;font-family:var(--sans);font-size:14px;color:var(--ink);list-style:none}
 .issue>summary::-webkit-details-marker{display:none}.issue>summary:hover{background:var(--surface-2)}
 .issue[open]>summary{border-bottom:1px solid var(--line)}.issue[open]>summary .st{font-weight:600}.issue[open]>summary .mini{visibility:hidden}
@@ -386,6 +469,7 @@ summary:focus-visible,button:focus-visible,a:focus-visible,input:focus-visible{o
 .ih .cls{color:var(--muted)}
 .tag{border-radius:4px;padding:1px 7px;font-weight:500}
 .tag.fix{background:var(--bad-soft);color:var(--bad)}.tag.confirm{background:var(--warn-soft);color:var(--warn)}.tag.ok{background:var(--accent-soft);color:var(--accent)}
+.tag.done{background:var(--sunken);color:var(--muted)}.flag-list .fl.done{color:var(--muted);font-weight:400}
 .tag.sev-high{border:1px solid var(--bad);color:var(--bad)}.tag.sev-medium{border:1px solid var(--warn);color:var(--warn)}.tag.sev-low{border:1px solid var(--line-2);color:var(--muted)}
 .gs{display:flex;flex-wrap:wrap;gap:4px}.g{font-family:var(--mono);font-size:11px;background:var(--sunken);border-radius:4px;padding:1px 6px}
 details summary{cursor:pointer;font-family:var(--mono);font-size:11px;color:var(--faint);margin-top:3px}
@@ -423,6 +507,26 @@ SCRIPT = """<script>
       parent.postMessage({fontqa:"goto",y:d.getBoundingClientRect().top+window.scrollY},"*");d.querySelector("summary").focus({preventScroll:true})});
     document.querySelectorAll(".bn").forEach(function(b){b.hidden=false;b.onclick=function(){var d=b.closest(".issue"),c=d.querySelector(".cp[title^='Text for']");
       parent.postMessage({fontqa:"bench",id:d.id,check:b.dataset.check,file:b.dataset.file,text:c?c.dataset.text:""},"*")}});
+    // decisions about findings are kept by the page: the frame says what was pressed and gets a new report in its place
+    var kept=false,decide=function(d,kind){
+      var box=d.querySelector(".db"),head=d.querySelector("summary"),all=lines(),at=all.indexOf(head),leaves=kind&&kind!=="todo"&&!d.closest(".settled");
+      if(!kept||!box||box.getAttribute("aria-busy"))return;
+      var next=leaves?all[at+1]||all[at-1]:head,s=state();next=next?next.parentElement:null;
+      if(leaves&&d.open&&next){s.open=s.open.filter(function(k){return k!==d.dataset.key});s.open.push(next.dataset.key)}
+      s.at=next?next.dataset.key:"";s.y=top(d);box.setAttribute("aria-busy","true");
+      parent.postMessage({fontqa:"decide",key:d.dataset.key,check:d.dataset.rule,kind:kind,note:box.querySelector("input").value,state:s},"*")};
+    addEventListener("message",function(e){if(e.source!==parent||!e.data)return;
+      if(e.data.fontqa==="decisions"){kept=true;document.querySelectorAll(".db,.inpage").forEach(function(x){x.hidden=false});
+        document.querySelectorAll(".chg").forEach(function(x){x.hidden=!e.data.changes;x.onclick=function(){parent.postMessage({fontqa:"changes"},"*")}})}
+      if(e.data.fontqa==="undecided")document.querySelectorAll(".db[aria-busy]").forEach(function(x){x.removeAttribute("aria-busy")});
+      if(e.data.fontqa==="state?")parent.postMessage({fontqa:"state",state:state()},"*");
+      if(e.data.fontqa==="restore"){var held=restore(e.data.state);send();parent.postMessage({fontqa:"restored",y:held?top(held):null},"*")}});
+    document.addEventListener("click",function(e){var b=e.target.closest(".db button");if(b)decide(b.closest(".issue"),b.dataset.d||null)});
+    document.addEventListener("keydown",function(e){if(e.ctrlKey||e.metaKey||e.altKey)return;var a=document.activeElement;
+      if(e.key==="Enter"&&a.matches(".db input")){var on=a.parentElement.querySelector("button.on");if(on){e.preventDefault();decide(a.closest(".issue"),on.dataset.d)}return}
+      if(!a||!a.matches(".issue>summary"))return;
+      var kind={KeyA:"accept",KeyF:"false",KeyX:"todo"}[e.code];if(!kind)return;e.preventDefault();
+      decide(a.parentElement,a.parentElement.querySelector(".db button.on[data-d="+kind+"]")?null:kind)});
     addEventListener("load",send);if(window.ResizeObserver)new ResizeObserver(send).observe(document.body);
     document.addEventListener("click",function(e){var a=e.target.closest&&e.target.closest("a[href^='#']");if(!a)return;
       var el=document.getElementById(a.getAttribute("href").slice(1));if(!el)return;e.preventDefault();
@@ -430,11 +534,30 @@ SCRIPT = """<script>
   }
   document.getElementById("theme").onclick=function(){t=THEMES[(THEMES.indexOf(t)+1)%3];apply(t);try{localStorage.setItem("fontqa:theme",t)}catch(e){}};
   var on={};
+  // what is open and what is filtered: the report that takes the place of this one looks the same
+  function top(d){return d.getBoundingClientRect().top+window.scrollY}
+  function state(){var a=document.activeElement&&document.activeElement.closest(".issue"),f={},held=a||document.querySelector(".issue[open]");
+    Object.keys(on).forEach(function(k){f[k]=[].slice.call(Array.from(on[k]))});
+    return {open:[].map.call(document.querySelectorAll(".issue[open]"),function(d){return d.dataset.key}),at:a?a.dataset.key:"",hold:held?held.dataset.key:"",y:held&&held.offsetParent?top(held):null,on:f,q:(document.getElementById("q")||{}).value||"",
+      folds:[].map.call(document.querySelectorAll(".track"),function(t){var s=t.querySelector(".settled");return [t.id,"was" in t.dataset?!!t.dataset.was:t.open,!!(s&&s.open)]})}}
+  function restore(s){
+    s.folds.forEach(function(f){var t=document.getElementById(f[0]);if(!t)return;t.open=f[1];var g=t.querySelector(".settled");if(g)g.open=f[2]});
+    document.querySelectorAll(".issue").forEach(function(d){d.open=s.open.indexOf(d.dataset.key)>=0});
+    if(document.getElementById("q")){
+      document.getElementById("q").value=s.q;
+      Object.keys(s.on).forEach(function(k){on[k]=new Set(s.on[k])});
+      document.querySelectorAll(".filters [data-f]").forEach(function(b){var p=b.dataset.f.split(":"),is=!!(on[p[0]]&&on[p[0]].has(p[1]));b.classList.toggle("on",is);b.setAttribute("aria-pressed",is)});
+      if(document.getElementById("cat")&&s.on.category)document.getElementById("cat").value=s.on.category[0]||"";
+      if(s.on.since&&s.on.since.length&&!document.querySelector("[data-f='since:1']"))on.since=new Set();
+      run()}
+    var find=function(k){return k&&[].filter.call(document.querySelectorAll(".issue"),function(d){return d.dataset.key===k&&d.offsetParent})[0]},at=find(s.at);
+    if(at&&s.at)at.querySelector("summary").focus({preventScroll:true});
+    return at||find(s.hold)||null}
   function run(){
     var q=(document.getElementById("q").value||"").trim().toLowerCase();
     document.querySelectorAll(".issue").forEach(function(el){
       var ok=true;
-      ["action","severity","category"].forEach(function(k){var s=on[k];if(s&&s.size&&!s.has(el.dataset[k]))ok=false});
+      ["action","severity","category","since"].forEach(function(k){var s=on[k];if(s&&s.size&&!s.has(el.dataset[k]))ok=false});
       if(q&&el.dataset.search.indexOf(q)<0)ok=false;
       el.hidden=!ok;
     });

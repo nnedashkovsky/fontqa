@@ -12,7 +12,7 @@ function applyTheme(t) {
   postTheme(t);
 }
 export function postTheme(t) {
-  for (const f of [$("#report-frame"), $("#changes-frame")]) {
+  for (const f of [$("#report-frame"), $("#report-next"), $("#changes-frame")]) {
     if (f && f.contentWindow) f.contentWindow.postMessage({ fontqa: "theme", t: t ?? theme }, "*");
   }
 }

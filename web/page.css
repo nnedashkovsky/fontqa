@@ -137,6 +137,7 @@ details.dev[open]>summary{border-bottom:1px solid var(--line)}
 .tabs .newtab{margin-left:auto;font-size:11px}
 .tab-off{display:none!important}
 .has-report .cols{grid-template-columns:minmax(0,1fr)}
+#report-view{position:relative}#report-next{position:absolute;top:0;left:0;opacity:0;pointer-events:none}
 #report-view iframe{width:100%;min-height:420px;border:1px solid var(--line);border-radius:var(--r);background:var(--bg);display:block}
 .tp-ctl{display:flex;flex-direction:column;gap:10px}
 .tp-text{width:100%;font:inherit;font-size:13px;padding:6px 10px;border:1px solid var(--line-2);border-radius:var(--r);background:var(--surface-2);color:var(--ink)}
@@ -224,3 +225,22 @@ details.dev[open]>summary{border-bottom:1px solid var(--line)}
 .ch-row{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;margin-top:12px;font-size:13px}.ch-row #ch-save{margin-left:auto}
 #changes-frame{display:block;width:100%;border:0;min-height:420px}
 .has-report #drop-old:not(.small)>span{display:block;margin:0;flex:1}
+@media (max-width:600px){.has-report #drop-old:not(.small)>span{flex:1 0 100%}}
+
+/* ---- builds, decisions, the watched folder ---- */
+#pick-more{display:none}.has-report #pick-more{display:inline-block}
+.watch{display:flex;gap:4px 10px;flex-wrap:wrap;align-items:baseline;margin:8px 2px 10px;font-size:12.5px}.watch label{display:flex;gap:6px;align-items:baseline;cursor:pointer}.watch.bad #watch-say{color:var(--warn)}
+#builds h2 span{text-transform:none;letter-spacing:0;font-weight:400;color:var(--muted)}
+#bl-find{display:flex;gap:8px;margin-bottom:10px}#bl-find input{flex:0 1 340px;min-width:0;font:inherit;font-size:13px;padding:5px 10px;border:1px solid var(--line-2);border-radius:var(--r);background:var(--surface-2);color:var(--ink)}
+#bl-found{font-size:13px}#bl-found:not(:empty){border-left:3px solid var(--accent);padding:2px 0 2px 12px;margin-bottom:12px}#bl-found p{margin:4px 0}.bl-step{display:flex;gap:14px;padding:4px 0}.bl-step>b{font-family:var(--mono);font-size:12px;font-weight:500;white-space:nowrap}
+.bl-row{display:grid;grid-template-columns:auto minmax(0,1fr) auto 92px 22px;gap:4px 14px;align-items:center;padding:6px 0;border-top:1px solid var(--line);font-size:13px}.bl-row:first-child{border-top:0}
+.bl-row>b{font-family:var(--mono);font-size:12px;font-weight:500;white-space:nowrap}.bl-row.here>b{color:var(--accent)}.bl-row i{font-style:normal;font-size:12px;color:var(--accent);text-align:center}.bl-row>span{overflow-wrap:anywhere}.bl-c{color:var(--muted);font-size:12.5px}.bl-c b{font-family:var(--mono);color:var(--ink-2)}.bl-c .fix{color:var(--bad)}.bl-c .confirm{color:var(--warn)}
+.bl-x{border:0;background:none;color:var(--muted);font-size:15px;line-height:1;padding:3px}.bl-x:hover{color:var(--bad)}
+.bl-foot{display:flex;gap:8px 14px;align-items:center;flex-wrap:wrap;margin-top:10px;padding-top:10px;border-top:1px solid var(--line);font-size:12px}.bl-foot>span{flex:1 1 260px}
+#decided{margin-top:10px;font-size:12.5px}#decided>summary,#own-sets>summary{cursor:pointer;font-family:var(--mono);font-size:11px;color:var(--muted)}#own-sets{margin-top:10px;font-size:12.5px}
+#dec-list{display:grid;gap:6px}#dec-list .own-item{align-items:baseline}#dec-list .own-item b{flex:0 0 92px;font-weight:500;font-size:12px;color:var(--muted)}#dec-list .own-item span{flex:1;min-width:0}#dec-list .own-item small{display:block;font-size:11.5px}
+.own-limit{display:flex;gap:8px;align-items:baseline;flex-wrap:wrap;font-size:12.5px;padding:3px 0}.own-limit input{width:74px;font:inherit;font-size:12.5px;padding:2px 6px;border:1px solid var(--line-2);border-radius:5px;background:var(--surface-2);color:var(--ink)}
+#copy-link{margin-top:14px}#dr-out{margin-left:auto}
+.toast{position:fixed;left:16px;right:16px;bottom:20px;margin:0 auto;width:fit-content;max-width:min(720px,calc(100% - 32px));display:flex;gap:12px;align-items:center;padding:9px 14px;border-radius:9px;background:var(--ink);color:var(--bg);font-size:13px;box-shadow:0 6px 24px rgba(0,0,0,.28);z-index:20}
+.toast .btn{flex:none;background:transparent;border-color:currentColor;color:inherit}.toast .btn:hover{color:inherit;opacity:.8}
+@media (max-width:600px){.bl-row{grid-template-columns:minmax(0,1fr) auto 22px}.bl-row>span{grid-column:1/-1;grid-row:2}.bl-row .bl-c{grid-row:3}.bl-step{flex-direction:column;gap:2px}}

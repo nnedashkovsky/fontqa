@@ -43,6 +43,16 @@
       <span class="drop small inline" id="drop-fj">Drop a <code>font.json</code> of promo facts to compare</span>
     </div>
     <details id="pick-checks"><summary>Pick individual checks</summary><div id="check-list"></div></details>
+    <details id="decided" hidden><summary>Decisions of this project <span id="dec-count" class="muted"></span></summary>
+      <p class="muted own-about">What you accept, call a false alarm, put on the list to fix or switch off in a report is kept here, in this browser, under the name of the family. Saved as <code>fontqa-decisions.json</code> next to the fonts it is read with them, here and by the terminal.</p>
+      <div class="own">
+        <div id="dec-list"></div>
+        <div class="own-btns"><button class="btn" id="dec-save">Save fontqa-decisions.json</button><button class="btn" id="dec-load">Load a file…</button>
+          <span id="dec-msg" class="muted" role="status"></span></div>
+        <input type="file" id="dec-in" aria-label="A file of decisions" accept=".json" hidden>
+        <div id="dec-limits"></div>
+      </div>
+    </details>
     <details id="own-sets"><summary>Own character set <span id="own-count" class="muted"></span></summary>
       <p class="muted own-about">Characters the font must have. Paste characters, <code>U+0041 U+0410-044F</code> codes, glyph names (<code>uni20AC Euro</code>) or load a <code>.txt</code> / <code>.nam</code> file. The set is kept in this browser only.</p>
       <div class="own">
@@ -54,6 +64,7 @@
         <div id="own-list"></div>
       </div>
     </details>
+    <button class="btn" id="copy-link" title="Level, checks, limits and rules switched off, as an address for a colleague. No fonts and no findings are in it">Copy a link with these settings</button>
   </details>
   <div class="drop" id="drop" role="group" aria-label="Fonts to check">
     <b>Drop fonts or folders here</b>
@@ -61,10 +72,14 @@
     <div class="btns">
       <button class="btn" id="pick-files">Choose files</button>
       <button class="btn" id="pick-dir">Choose folder</button>
+      <button class="btn" id="pick-last" hidden></button>
+      <button class="btn" id="pick-more" title="A file with the name of one that is here takes its place, the others join the set">Add or replace files</button>
     </div>
     <input type="file" id="in-files" aria-label="Font files" multiple accept=".otf,.ttf,.woff,.woff2,.ufo,.ufoz,.zip,.designspace,.json" hidden>
     <input type="file" id="in-dir" aria-label="Folder of fonts" webkitdirectory directory multiple hidden>
+    <input type="file" id="in-more" aria-label="Files for the present set" multiple accept=".otf,.ttf,.woff,.woff2,.ufo,.ufoz,.zip,.designspace" hidden>
   </div>
+  <div class="watch" id="watch" hidden><label><input type="checkbox" id="opt-watch"> Watching <b id="watch-name"></b></label> <span id="watch-say" class="muted" role="status"></span></div>
   <div class="progress" id="progress" hidden><div class="bar" role="progressbar" aria-label="Files done" aria-valuemin="0" aria-valuemax="100"><i></i></div><span></span></div>
   <div class="card insp" id="insp" hidden>
     <h2 class="lbl">Inspection</h2>
@@ -131,6 +146,14 @@
       <div class="ch-row"><span id="ch-state" class="muted" role="status"></span><span id="ch-dl"></span>
         <button class="btn" id="ch-save" title="Measures this build and saves it as a file: the next build can be compared with it without these fonts">Save snapshot of this build</button></div>
     </div>
+    <div class="card" id="builds" hidden>
+      <h2 class="lbl">Builds <span id="bl-n"></span></h2>
+      <form id="bl-find" hidden><input id="bl-q" type="search" aria-label="A glyph or a pair" placeholder="A glyph or a pair: Ж, AV, U+0416, /name" autocomplete="off"><button class="btn">Show its history</button></form>
+      <div id="bl-found" role="status"></div>
+      <div id="bl-list"></div>
+      <div class="bl-foot"><button class="btn" id="bl-more" hidden></button><span class="muted">Every build checked here is kept in this browser: what was found and measurements, no fonts and no outlines.</span>
+        <button class="btn" id="bl-forget">Forget them all</button></div>
+    </div>
     <div id="ch-view"></div>
   </section>
 </main>
@@ -169,9 +192,10 @@
 </div>
 
 <div class="drawer" id="drawer" role="dialog" aria-labelledby="dr-title" hidden>
-  <div class="dh"><b id="dr-title"></b><button class="btn" id="dr-close">Close</button></div>
+  <div class="dh"><b id="dr-title"></b><button class="btn" id="dr-out">Take out of the set</button><button class="btn" id="dr-close">Close</button></div>
   <pre id="dr-body"></pre>
 </div>
+<div class="toast" id="toast" role="status" hidden></div>
 
 <script type="module" src="app/main.js"></script>
 </body>

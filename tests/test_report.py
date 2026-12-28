@@ -180,7 +180,7 @@ def test_page_modules_import_what_exists_and_all_carry_one_version(tmp_path):
             for x in names.split(", "):
                 assert re.search(rf"export (async function|function|const|let) {re.escape(x)}(?!\w)", text[module]), (name, x, module)
         assert not re.search(r'from "\./[\w-]+\.js"', body), name  # every address is stamped
-    ids = set(re.findall(r'id="([\w-]+)"', page)) | set(re.findall(r'id="([\w-]+)"', "".join(text.values())))
+    ids = set(re.findall(r'id="([\w-]+)"', page)) | set(re.findall(r'(?:id=|newFrame\()"([\w-]+)"', "".join(text.values())))
     for name, body in text.items():
         for x in re.findall(r'\$\("#([\w-]+)"\)', body):
             assert x in ids, (name, x)

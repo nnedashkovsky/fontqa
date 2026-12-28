@@ -13,6 +13,7 @@ import unicodedata
 from collections import Counter, defaultdict
 
 from . import Hit, NotAsked, check, families, files_of, sfnt, static
+from .. import limits
 from ..figures import CANDIDATES, place, row
 from ..fontview import glyph_label, is_blank_codepoint
 
@@ -319,9 +320,10 @@ def _near_equal(group):
         return
     common_names = set.intersection(*(set(v.widths) for v in group))
     odd_files, glyphs, names, places = set(), [], [], []
+    most = limits.of(group[0], "widths.near_equal")
     for name in sorted(common_names):
         vals = Counter(v.widths[name] for v in group)
-        if len(vals) == 1 or max(vals) - min(vals) > 2:
+        if len(vals) == 1 or max(vals) - min(vals) > most:
             continue
         # the expected width: the most common one; on a tie, the rounder number (1000 over 1001)
         top = max(vals, key=lambda w: (vals[w], w % 10 == 0, w % 2 == 0, -w))
@@ -338,9 +340,10 @@ def _near_equal(group):
                       ", ".join(f"{v.widths[name]} in {_style_label(v)}" for v in bad[:8]) +
                       (f" … ({len(bad)} styles)" if len(bad) > 8 else ""))
     if glyphs:
-        yield Hit(key="widths off by 1–2 units", files=sorted(odd_files), measured=f"{len(glyphs)} glyphs",
+        by = "1 unit" if most < 2 else f"1–{most:g} units"
+        yield Hit(key=f"widths off by {by}", files=sorted(odd_files), measured=f"{len(glyphs)} glyphs",
                   expected="the common width", glyphs=glyphs, names=names, places=places,
-                  summary=f"{len(glyphs)} glyphs are 1–2 units off the width they have in the other styles")
+                  summary=f"{len(glyphs)} glyphs are {by} off the width they have in the other styles")
 
 
 def _twin_of(cp):

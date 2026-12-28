@@ -98,12 +98,17 @@ def lineage(relpath, fmt):
     return None
 
 
-def facts_for(paths, cached=None, progress=None):
-    """Facts for (abs, rel) paths; `cached` maps sha256 -> facts from an earlier run."""
+def facts_for(paths, cached=None, progress=None, shas=None):
+    """Facts for (abs, rel) paths; `cached` maps sha256 -> facts from an earlier run, `shas` relative paths -> the hash of a
+    file that somebody has counted already."""
     out = []
     for n, (abspath, relpath) in enumerate(paths):
         if progress:
             progress(n, len(paths), relpath)
+        known = (cached or {}).get((shas or {}).get(relpath))
+        if known:
+            out.append(dict(known, path=relpath))
+            continue
         with open(abspath, "rb") as fh:
             data = fh.read()
         f = None
@@ -122,6 +127,7 @@ def build(facts, role="target", references=None):
         f["lineage"] = lineage(f["path"], f.get("format"))
     inv = {
         "environment": environment(),
+        "title": title(files),
         "role": role,
         "files": files,
         "families": _families(files),
@@ -130,6 +136,23 @@ def build(facts, role="target", references=None):
     if references is not None:
         inv["references"] = build(references, role="reference")
     return inv
+
+
+def title(files):
+    """'Acme Sans' for Acme Sans, Acme Sans App, Acme Sans VF…: the shared words. The name of the project, as far as files tell."""
+    fams = []
+    for f in files:
+        fam = "" if "error" in f else f["names"]["windows"].get("16") or f["style"]["family"] or "?"
+        if fam not in fams and len(fam) > 1 and fam.isprintable():
+            fams.append(fam)
+    if len(fams) <= 1:
+        return fams[0] if fams else ""
+    common = []
+    for parts in zip(*(f.split() for f in fams)):
+        if len(set(parts)) != 1:
+            break
+        common.append(parts[0])
+    return " ".join(common) if common else f"{fams[0]} and {len(fams) - 1} more"
 
 
 def _style_key(f):

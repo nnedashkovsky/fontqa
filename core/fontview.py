@@ -42,6 +42,7 @@ class FontView:
         self.facts = facts            # the inventory facts, including "path" (relative)
         self.rel = facts["path"]
         self.ctx_ots = None           # OTS verdict from the browser or the ots module
+        self.limits = {}              # limits the project has set for itself (core/limits.py)
         self._font = None
         self._cache = {}
 

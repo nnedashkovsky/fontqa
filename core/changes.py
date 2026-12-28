@@ -523,7 +523,7 @@ def _findings(old, new, pairs):
         if twin:
             left.remove(twin)
             out["same"].append(f)
-        else:
+        elif not f.get("settled"):  # what the project has settled is no news
             rest.append(f)
     for f in rest:
         twin = next((o for o in left if o["check"] == f["check"] and call(o) & set(f["styles"])), None)

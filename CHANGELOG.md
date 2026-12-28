@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.17.0 — 2026-12-28
+
+Every day: from one export to the next. The page stays open beside the editor and tells what the last export brought.
+
+- **The folder is watched** (Chrome, Edge and other Chromium browsers). After an export the page waits until the files are whole and checks again; the report, the open finding and the place on the page stay where they were. The name of the tab says how many findings are new. The folder opened last is one click away the next day. In Safari and Firefox drop the folder again: a set that shares most of its files with the present one is taken for the same project.
+- **Only what changed is read.** A family of six styles takes 8.7 s the first time and 0.7 s when one style was exported again; a decision takes no check at all. The report is the same as after a full run, to the byte.
+- **Decisions.** *Accept*, *False alarm* and *Will fix* in every finding, with a reason; A, F and X on the keyboard; *Undo*. What is settled does not count and stands at the end of its track. A decision holds for the glyphs and the styles it was made about; when a later build has more, the finding is open again and names what is new.
+- **A rule off, a limit of your own** for one project: the bulge past a node, widths a unit or two apart, a lost kerning pair. The report says what was not asked and which limits were used.
+- **`fontqa-decisions.json`**: all of this as a file, a line for each decision, so that it can lie in a repository beside the fonts. The page and the terminal read it with them.
+- **New since the last build.** Findings that are new are marked, those that are gone are listed, the others carry the day they were first seen. A check that did not run is not taken for a finding that is gone.
+- **Builds**, in the tab Changes: the last 30 and one for every day before them, kept in this browser (what was found and measurements, no fonts, no outlines). Compare with any of them; ask for a glyph or a pair and see in which build it changed. *Forget them all* does.
+- **Add or replace files**, **Take out of the set**: one style can be dropped into the set that is open.
+- **Copy a link with these settings**: level, checks, limits and a character set, no names.
+- Terminal: `inspect` reads the decisions, `--history` and `--fail-on new` make it a gate for a build script; `decide` and `history` are new.
+- Tests: `tests/test_memory.py`, `test_decisions.py`, `test_history.py`, `test_session.py`; `browser_parity.py` compares two days of work, `page_walk.py` goes through them with a watched and with a dropped folder. No check has changed.
+
 ## 0.16.0 — 2026-12-28
 
 Accuracy: more broken places are noticed, and it is measured how many.

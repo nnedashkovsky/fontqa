@@ -6,12 +6,13 @@ inspection once in the terminal and once in headless Chromium (the page
 exactly as GitHub Pages serves it, Pyodide included) at both levels, and
 compares the two issues.json with the tool's own `compare`.
 
-    python tests/browser_parity.py [chromium | webkit | firefox]
+    python tests/browser_parity.py [chromium | webkit | firefox] [--only runs | pages | days]
 
 Needs `pip install playwright` and `playwright install chromium` (or the other engine), and network
 access for the Pyodide and HarfBuzz CDNs.
 """
 
+import argparse
 import functools
 import http.server
 import json
@@ -96,8 +97,9 @@ def bench_differences(page, paths):
     return bad
 
 
-def changes_differences(page, paths, folder):
-    """The snapshot of the set, and the set against another build of it, given as a snapshot and as fonts: the browser against the terminal."""
+def changes_differences(page, paths, folder, found):
+    """The snapshot of the set, and the set against another build of it, given as a snapshot and as fonts: the browser against the
+    terminal. `found`: what the last run over the set found, which the page takes from its engine."""
     from core import changes, snapshot
     from core.fontview import FontView
     older = os.path.join(folder, "older")
@@ -107,7 +109,7 @@ def changes_differences(page, paths, folder):
     before = inventory.collect([older])
     saved = json.loads(json.dumps(snapshot.take(views(before))))
     ask = """async ([saved, before]) => {
-      const c = window.checker, now = { paths: c.state.target.map((f) => f.path), facts: c.state.results.inventory.files, issues: null };
+      const c = window.checker, now = { paths: c.state.target.map((f) => f.path), facts: c.state.results.inventory.files };
       const files = await Promise.all(before.map(async ([path, url]) => ({ path, buf: await (await fetch(url)).arrayBuffer() })));
       const facts = (await c.call("inventory", { role: "previous", files })).files, fonts = { paths: files.map((f) => f.path), facts, issues: null };
       return { snapshot: await c.call("snapshot", now), changes: (await c.call("changes", { previous: { saved }, ...now })).result,
@@ -115,11 +117,66 @@ def changes_differences(page, paths, folder):
     }"""
     site = os.path.dirname(folder)
     in_browser = page.evaluate(ask, [saved, [[rel, "/" + os.path.relpath(p, site).replace(os.sep, "/")] for p, rel in before]])
-    here = {"snapshot": snapshot.take(views(paths)), "changes": changes.compare(changes.Side(saved=saved), changes.Side(views(paths))),
-            "changes of fonts": changes.compare(changes.Side(views(before)), changes.Side(views(paths)))}
+    here = {"snapshot": snapshot.take(views(paths), found), "changes": changes.compare(changes.Side(saved=saved), changes.Side(views(paths), found)),
+            "changes of fonts": changes.compare(changes.Side(views(before)), changes.Side(views(paths), found))}
     if not (here["changes"]["warnings"] and here["changes of fonts"]["warnings"]):
         return ["the test builds do not differ"]
     return [k for k in here if json.loads(json.dumps(here[k])) != in_browser[k]]
+
+
+FIRST, SECOND = "2026-12-01 10:00", "2026-12-02 10:00"
+TWO_DAYS = """async ([first, second, days, text]) => {
+  const c = window.checker, project = "Parity", out = {};
+  const look = async (files, when, decided) => {
+    await c.setTarget(await Promise.all(files.map(async ([path, url]) => ({ path, buf: await (await fetch(url)).arrayBuffer() }))));
+    const facts = c.state.results.inventory.files, paths = c.state.target.map((f) => f.path);
+    const r = await c.call("inspect", { role: "target", paths, facts, ots: Object.fromEntries(paths.map((p) => [p, "ok"])), level: "engineer", attachments: false, project, decided, when });
+    await c.call("remember", { project, paths, facts });
+    return r;
+  };
+  const one = await look(first, days[0], null);
+  out.first = one.issues;
+  const key = one.issues.issues.find((i) => i.check === "outline.stray").key;
+  const taken = await c.call("decide", { decided: null, key, kind: "accept", note: "drawn so", on: days[1].slice(0, 10) });
+  out.decided = taken.decided;
+  out.settled = taken.report.issues;
+  const two = await look(second, days[1], taken.decided);
+  out.second = two.issues;
+  out.found = (await c.call("track", { project, text })).found;
+  out.changes = (await c.call("changes", { previous: { last: true }, paths: c.state.target.map((f) => f.path), facts: c.state.results.inventory.files })).result;
+  return JSON.stringify(out);
+}"""
+
+
+def days_differences(page, folder):
+    """An export, a decision, the next export of one style: the page works on with what it has, the terminal begins anew each time."""
+    from core import changes, decisions, history, snapshot
+    from core.fontview import FontView
+    from core.inspection import settle
+    site = os.path.dirname(folder)
+    sound = sketch.family(os.path.join(folder, "sound"))
+    builds = {}
+    for name, defects in (("first", ("doubled", "figure_left_out", "counter_direction")), ("second", ("doubled", "kern_lost"))):
+        at = os.path.join(folder, name)
+        os.makedirs(at)
+        builds[name] = sorted(((path, "Exports/" + rel) for path, rel in planted.plant_many(defects, sound, "Bold", at)), key=lambda x: x[1])
+    urls = {k: [[rel, "/" + os.path.relpath(os.path.realpath(p), os.path.realpath(site)).replace(os.sep, "/")] for p, rel in v] for k, v in builds.items()}
+    there = json.loads(page.evaluate(TWO_DAYS, [urls["first"], urls["second"], [FIRST, SECOND], "Tc"]))
+
+    plain = lambda x: json.loads(json.dumps(x))
+    ots = {rel: "ok" for _, rel in builds["first"]}
+    views = lambda found: [FontView(p, f) for (p, _), f in zip(found, inventory.facts_for(found))]
+    first = run(builds["first"], ots=ots, level="engineer")
+    issue = next(i for i in first["issues"] if i["check"] == "outline.stray")
+    decided = decisions.decide(decisions.empty(first["title"]), issue, "accept", "drawn so", SECOND[:10])
+    here = {"first": plain(first), "decided": decided, "settled": settle(first, decided)}
+    entry = history.entry(first, FIRST)
+    second = here["second"] = run(builds["second"], ots=ots, level="engineer", before=entry, decided=decisions.check(decided))
+    here["found"] = history.track([(when, snapshot.take(views(builds[name]), r)) for when, name, r in ((FIRST, "first", first), (SECOND, "second", second))], "Tc")
+    here["changes"] = changes.compare(changes.Side(views(builds["first"]), first), changes.Side(views(builds["second"]), second))
+    if not (here["found"] and here["second"]["since"]["new"] and here["second"]["since"]["gone"]):
+        return ["the test builds do not differ"]
+    return [k for k in here if (not inventory.compare(plain(here[k]), there[k])["same"] if k in ("first", "settled", "second") else plain(here[k]) != there[k])]
 
 
 DEFECTS = {"counter_direction", "wrong_accent", "speck", "doubled", "not_emboldened", "bow_tie", "accent_touches", "no_width", "figure_width", "wide_space", "case_pair",
@@ -175,87 +232,112 @@ def serve(folder):
     return server
 
 
+def runs(page, paths, rels, site):
+    """The inspection itself: (level, preset) of full runs, and of the selections that change what runs."""
+    bad = []
+    own = [{"name": "House Latin", "text": "A B C À É € U+0100-0101 Euro", "filename": None}]
+    from core.charset_input import parse
+    own_terminal = {c["name"]: parse(c["text"], c["filename"]) for c in own}
+    for level, preset, sets in (("designer", None, None), ("engineer", None, None), ("engineer", "differences", None),
+                                ("designer", "glyphs", None), ("designer", None, own)):
+        in_browser = json.loads(page.evaluate(RUN_IN_PAGE, [rels, level, preset, sets]))
+        ots = {rel: "ok" for _, rel in paths}  # the browser loaded every font, which is its OTS verdict
+        in_terminal = json.loads(json.dumps(run(paths, ots=ots, level=level, preset=preset, charsets=own_terminal if sets else None)))
+        level = f"{level} / {preset or 'all'}{' + own set' if sets else ''}"
+        res = inventory.compare(in_terminal, in_browser)
+        if res["same"]:
+            print(f"{level}: same as terminal ({len(in_browser['checks'])} checks, {len(in_browser['issues'])} issues)")
+        else:
+            bad.append(level)
+            print(f"{level}: {len(res['diffs'])} differences")
+            for d in res["diffs"][:20]:
+                print("  ", d["at"], "| terminal:", d["a"], "| browser:", d["b"])
+    for level in ("designer", "engineer"):
+        found = page.evaluate(BROKEN_IN_PAGE, [next(r for r in rels if r.endswith(".ttf")), level])
+        if "file.readable" not in found:
+            bad.append("a cut-off file")
+        print(f"{level}: a cut-off file is {'named' if 'file.readable' in found else 'NOT named'} in the browser")
+    return bad
+
+
+def pages(page, paths, rels, site):
+    """What stands beside the report: the test page, the comparison of builds, the workbook, the attachments."""
+    import base64
+    import io
+    import openpyxl
+    page.evaluate(RUN_IN_PAGE, [rels, "engineer", None, None])
+    differ = bench_differences(page, paths)
+    print("test page:", differ if differ else f"same answers as terminal ({len(BENCH)} questions, {len(paths) - 2} fonts and sources)")
+    bad = list(differ)
+    differ = changes_differences(page, paths, os.path.join(site, "previous"), run(paths, ots={rel: "ok" for _, rel in paths}, level="engineer"))
+    print("changes:", f"differ from the terminal: {differ}" if differ else "same snapshot and same comparison as terminal")
+    bad += differ
+    # the workbook is built on request, in the browser
+    xlsx = page.evaluate("async () => (await window.checker.call('xlsx', {issues: window.checker.state.report.issues})).xlsx")
+    names = openpyxl.load_workbook(io.BytesIO(base64.b64decode(xlsx))).sheetnames
+    if not {"Summary", "Issues", "Coverage", "Languages"} <= set(names):
+        bad.append("xlsx")
+        print("xlsx built in the browser lacks sheets:", names)
+    else:
+        print(f"xlsx built in the browser: {len(names)} sheets")
+    # attachments: the check returns only their names, each page is built on request
+    lazy = page.evaluate("""async ([rels]) => {
+      const c = window.checker; c.state.busy = false;
+      const out = await c.runInspection({ attachments: true, level: "engineer" });
+      const r = { names: out.pages, built: {} };
+      for (const n of out.pages) {
+        const p = await c.call("page", { name: n, paths: c.state.target.map((f) => f.path), facts: c.state.results.inventory.files,
+          refs: [], title: out.issues.title, issues: out.issues });
+        r.built[n] = p.html.length;
+      }
+      return r;
+    }""", [rels])
+    small = [n for n, size in lazy["built"].items() if size < 500]
+    if not lazy["names"] or small:
+        bad.append("attachments")
+        print("attachments:", "no pages" if not lazy["names"] else f"empty pages {small}")
+    else:
+        print(f"attachments built on request: {len(lazy['names'])} pages")
+    return bad
+
+
+def days(page, paths, rels, site):
+    """The work from one export to the next."""
+    differ = days_differences(page, os.path.join(site, "days"))
+    print("two days of work:", f"differ from the terminal: {differ}" if differ else "same reports, decisions and changes as terminal")
+    return differ
+
+
+PARTS = {"runs": runs, "pages": pages, "days": days}
+
+
 def main():
     from playwright.sync_api import sync_playwright
+    ap = argparse.ArgumentParser()
+    ap.add_argument("browser", nargs="?", default="chromium", choices=("chromium", "webkit", "firefox"))
+    ap.add_argument("--only", choices=PARTS, help="one part of the comparison")
+    args = ap.parse_args()
     site = tempfile.mkdtemp(prefix="fontqa-site-")
-    failed = False
+    bad = []
     try:
         build_site.main(site)
         clean_set(os.path.join(site, "fonts"))
         paths = inventory.collect([os.path.join(site, "fonts")])
         rels = handed_over(os.path.join(site, "fonts"), site)
         server = serve(site)
-        url = f"http://127.0.0.1:{server.server_address[1]}/web/"
         with sync_playwright() as pw:
-            browser = getattr(pw, sys.argv[1] if len(sys.argv) > 1 else "chromium").launch()
+            browser = getattr(pw, args.browser).launch()
             page = browser.new_page()
             page.on("pageerror", lambda err: print("page error:", err))
-            page.goto(url)
+            page.goto(f"http://127.0.0.1:{server.server_address[1]}/web/")
             page.wait_for_function("document.body.innerText.includes('ready ·')", timeout=180_000)
-            # (level, preset): full runs at both levels, and the selections that change what runs
-            own = [{"name": "House Latin", "text": "A B C À É € U+0100-0101 Euro", "filename": None}]
-            from core.charset_input import parse
-            own_terminal = {c["name"]: parse(c["text"], c["filename"]) for c in own}
-            for level, preset, sets in (("designer", None, None), ("engineer", None, None), ("engineer", "differences", None),
-                                        ("designer", "glyphs", None), ("designer", None, own)):
-                in_browser = json.loads(page.evaluate(RUN_IN_PAGE, [rels, level, preset, sets]))
-                ots = {rel: "ok" for _, rel in paths}  # the browser loaded every font, which is its OTS verdict
-                in_terminal = json.loads(json.dumps(run(paths, ots=ots, level=level, preset=preset, charsets=own_terminal if sets else None)))
-                level = f"{level} / {preset or 'all'}{' + own set' if sets else ''}"
-                res = inventory.compare(in_terminal, in_browser)
-                n = len(in_browser["issues"])
-                if res["same"]:
-                    print(f"{level}: same as terminal ({len(in_browser['checks'])} checks, {n} issues)")
-                else:
-                    failed = True
-                    print(f"{level}: {len(res['diffs'])} differences")
-                    for d in res["diffs"][:20]:
-                        print("  ", d["at"], "| terminal:", d["a"], "| browser:", d["b"])
-            for level in ("designer", "engineer"):
-                found = page.evaluate(BROKEN_IN_PAGE, [next(r for r in rels if r.endswith(".ttf")), level])
-                if "file.readable" not in found:
-                    failed = True
-                print(f"{level}: a cut-off file is {'named' if 'file.readable' in found else 'NOT named'} in the browser")
-            page.evaluate(RUN_IN_PAGE, [rels, "engineer", None, None])
-            bad = bench_differences(page, paths)
-            failed = failed or bool(bad)
-            print("test page:", bad if bad else f"same answers as terminal ({len(BENCH)} questions, {len(paths) - 2} fonts and sources)")
-            bad = changes_differences(page, paths, os.path.join(site, "previous"))
-            failed = failed or bool(bad)
-            print("changes:", f"differ from the terminal: {bad}" if bad else "same snapshot and same comparison as terminal")
-            # the workbook is built on request, in the browser
-            import base64, io
-            import openpyxl
-            xlsx = page.evaluate("async () => (await window.checker.call('xlsx', {issues: window.checker.state.report.issues})).xlsx")
-            names = openpyxl.load_workbook(io.BytesIO(base64.b64decode(xlsx))).sheetnames
-            if not {"Summary", "Issues", "Coverage", "Languages"} <= set(names):
-                failed = True
-                print("xlsx built in the browser lacks sheets:", names)
-            else:
-                print(f"xlsx built in the browser: {len(names)} sheets")
-            # attachments: the check returns only their names, each page is built on request
-            lazy = page.evaluate("""async ([rels]) => {
-              const c = window.checker; c.state.busy = false;
-              const out = await c.runInspection({ attachments: true, level: "engineer" });
-              const r = { names: out.pages, built: {} };
-              for (const n of out.pages) {
-                const p = await c.call("page", { name: n, paths: c.state.target.map((f) => f.path), facts: c.state.results.inventory.files,
-                  refs: [], title: out.issues.title, issues: out.issues });
-                r.built[n] = p.html.length;
-              }
-              return r;
-            }""", [rels])
-            small = [n for n, size in lazy["built"].items() if size < 500]
-            if not lazy["names"] or small:
-                failed = True
-                print("attachments:", "no pages" if not lazy["names"] else f"empty pages {small}")
-            else:
-                print(f"attachments built on request: {len(lazy['names'])} pages")
+            for name in [args.only] if args.only else PARTS:
+                bad += PARTS[name](page, paths, rels, site)
             browser.close()
         server.shutdown()
     finally:
         shutil.rmtree(site, ignore_errors=True)
-    return 1 if failed else 0
+    return 1 if bad else 0
 
 
 if __name__ == "__main__":

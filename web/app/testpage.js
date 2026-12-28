@@ -13,8 +13,9 @@ const VIEWS = { text: drawProof, glyphs: drawGlyphs, features: drawFeatures, ker
 const OWN_TEXT = "Hamburgefonstiv AVATAR Toffee fi fl 1/2 0123456789 ÀÉÎõüß ąęłż ăşţ";
 let samples = {};  // path -> texts the font can set
 
-/* a new set of files */
-export function renderTestPage() {
+/* a new set of files; the same set exported again keeps the style, the text and the view that are open */
+export function renderTestPage(again) {
+  const was = again && bench.path ? { path: bench.path, view: bench.view, loc: bench.loc } : null;
   bench.rows = styleRows();
   bench.sent = new Set();
   bench.index = {};
@@ -27,8 +28,10 @@ export function renderTestPage() {
   $("#nav-variable").hidden = !bench.rows.some((r) => r.st.variable);
   $("#tp-sample").innerHTML = `<option value="own">Sample text…</option>`;
   setupProof();
-  choose(bench.rows[0].f.path);
-  open("text");
+  const same = was && bench.rows.find((r) => r.f.path === was.path);
+  choose((same || bench.rows[0]).f.path);
+  if (same && same.st.variable) moveTo(was.loc);
+  open(was && (was.view !== "variable" || current().st.variable) ? was.view : "text");
   setTimeout(loadSamples, 300);  // after an automatic inspection has been asked for: the report goes first
 }
 

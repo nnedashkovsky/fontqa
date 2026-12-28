@@ -15,6 +15,7 @@ import math
 from fontTools.pens.basePen import decomposeQuadraticSegment
 
 from . import Hit, check, sfnt
+from .. import limits
 from ..figures import CANDIDATES, contour_path, place
 from ..fontview import glyph_label
 
@@ -208,7 +209,8 @@ def _zero_pen(v, name):
        fix="Add nodes at the extremes in the source (Extremes: Balanced or Exact).", severity="low", action="confirm")
 def extrema(v):
     upm = v.facts["metrics"]["upm"]
-    tol, large = max(1.0, upm * 0.002), upm * 0.01
+    tol = max(1.0, upm * limits.of(v, "outline.extrema") / 1000)
+    large = max(upm * 0.01, 2 * tol)
     k = math.tan(math.radians(v.style.get("italic_angle") or 0))
     hits, slanted_only = [], 0
     for name in v.glyph_order:

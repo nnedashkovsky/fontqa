@@ -17,7 +17,7 @@ import re
 import inspect as pyinspect  # stdlib; this module is core.inspection
 from collections import Counter, defaultdict
 
-from . import VERSION, inventory, rules
+from . import VERSION, decisions, history, inventory, limits, rules, snapshot
 from . import external as ext
 from . import figures
 from . import tracks
@@ -31,7 +31,8 @@ CELL = {"fix": "×", "confirm": "△", "ok": "○", "pass": "○", "n/a": "—",
 
 
 def run(paths, profile="release", ots=None, fontbakery=None, font_json=None, facts=None,
-        progress=None, today=None, only=None, level="engineer", preset=None, stage=None, charsets=None):
+        progress=None, today=None, only=None, level="engineer", preset=None, stage=None, charsets=None, keep=None,
+        decided=None, before=None):
     """Inspect (abs path, relpath) pairs; returns the issues.json dict.
 
     `only` is a list of check-id prefixes ("vf.", "names.gdi_length") to run a subset.
@@ -40,16 +41,20 @@ def run(paths, profile="release", ots=None, fontbakery=None, font_json=None, fac
     `level` is "designer" (the drawing checks) or "engineer" (everything); see core/levels.py.
     `charsets` is {name: code points}: the project's own character sets (core/charset_input.py). Every one is required:
     it is listed first in the Coverage section and charset.required reports what a style lacks of it.
+    `keep` is a Memory (core/memory.py) of the run before: files that are still the same are not read again.
+    `decided` are the decisions of the project (core/decisions.py): what is settled leaves the counts, rules switched off
+    are not run. `before` is the entry of an earlier build (core/history.py): every finding then says what is new about it.
     """
     load_all()
     facts = facts or inventory.facts_for(paths)
     inv = inventory.build(facts)
     by_rel = {f["path"]: f for f in inv["files"]}
-    views = [FontView(p, by_rel[r]) for p, r in paths]
+    views = keep.begin(paths, by_rel) if keep else [FontView(p, by_rel[r]) for p, r in paths]
     own = {n: frozenset(c) for n, c in (charsets or {}).items()}
     ctx = {"fontbakery": fontbakery, "font_json": font_json, "ots": ots, "charsets": own}
+    own_limits = (decided or {}).get("limits", {})
     for v in views:
-        v.ctx_ots = (ots or {}).get(v.rel)
+        v.ctx_ots, v.limits = (ots or {}).get(v.rel), own_limits
 
     if level not in ("designer", "engineer"):
         raise ValueError(f"unknown level {level!r}")
@@ -60,7 +65,10 @@ def run(paths, profile="release", ots=None, fontbakery=None, font_json=None, fac
         raise ValueError("preset and only cannot be combined")
     if preset:
         only = preset_prefixes(preset)
-    available = [c for c in REGISTRY if profile in c.profiles and in_level(c, level)]
+    named = set(only or ())  # a rule asked for by its full name runs, switched off or not
+    off = [d for d in (decided or {}).get("off", []) if d["check"] not in named]
+    silent = {d["check"] for d in off}
+    available = [c for c in REGISTRY if profile in c.profiles and in_level(c, level) and c.id not in silent]
     checks = [c for c in available if not only or any(c.id.startswith(p) for p in only)]
     if only and not checks:
         raise ValueError(f"no check of the {level} level matches {', '.join(only)}")
@@ -105,6 +113,9 @@ def run(paths, profile="release", ots=None, fontbakery=None, font_json=None, fac
             errors.append({"check": c.id, "error": f"{type(exc).__name__}: {exc}"[:300]})
             return None
 
+    def answer(c, v):  # of a check that looks at one file only
+        return keep.answer(c, v, lambda: safe(c, c.fn, v)) if keep else safe(c, c.fn, v)
+
     # ---- file and outline checks, one font at a time
     file_checks = [c for c in checks if c.scope == "file"]
     outline_checks = [c for c in checks if c.scope == "outline"]
@@ -129,7 +140,7 @@ def run(paths, profile="release", ots=None, fontbakery=None, font_json=None, fac
             if not (runs(c) and c.applicable(v)):
                 status[c.id][v.rel] = "n/a"
                 continue
-            hs = safe(c, c.fn, v)
+            hs = answer(c, v)
             if hs is None:
                 status[c.id][v.rel] = "error"
             else:
@@ -142,7 +153,7 @@ def run(paths, profile="release", ots=None, fontbakery=None, font_json=None, fac
                     for rel in members:
                         status[c.id][rel] = "n/a"
                     continue
-                hs = safe(c, c.fn, v)
+                hs = answer(c, v)
                 if hs is None:
                     for rel in members:
                         status[c.id][rel] = "error"
@@ -189,9 +200,12 @@ def run(paths, profile="release", ots=None, fontbakery=None, font_json=None, fac
     if stage:
         stage("collecting findings")
     issues, symptoms = _aggregate(hits, today)
+    by_view, title = {v.rel: v for v in views}, inv["title"]
+    for i in issues:
+        i["about"] = decisions.about(i.pop("_hits"), by_view, title)
     if stage:
         stage("drawing the findings")
-    figures.attach(issues, {v.rel: v for v in views})
+    figures.attach(issues, by_view)
     if level == "engineer":
         if stage:
             stage("menu simulation")
@@ -202,8 +216,9 @@ def run(paths, profile="release", ots=None, fontbakery=None, font_json=None, fac
         stage("character sets and languages")
     result = {
         "schema": "fontqa/issues 1",
-        "title": _title(views),
+        "title": title,
         "date": today or datetime.date.today().isoformat(),
+        "made": snapshot.made(inv["files"]),
         "profile": profile,
         "level": level,
         # a partial run says so in every report: its counts are not comparable with a full one
@@ -213,7 +228,8 @@ def run(paths, profile="release", ots=None, fontbakery=None, font_json=None, fac
         "options": {"fontbakery": bool(fontbakery), "ots": "provided" if ots else None,
                     "font_json": bool(font_json)},
         "inputs": [{"path": f["path"], "format": f.get("format"), "lineage": f.get("lineage"),
-                    "size": f["size"], "sha256": (f.get("source") or f)["sha256"], "error": f.get("error")} for f in inv["files"]],
+                    "size": f["size"], "sha256": (f.get("source") or f)["sha256"], "error": f.get("error"),
+                    "style": decisions.style_of(by_view[f["path"]], title) if "error" not in f else f["path"]} for f in inv["files"]],
         "inventory": inv["summary"],
         "categories": CATEGORIES,
         "checks": [_check_meta(c, status, performed(c)) for c in checks],
@@ -227,8 +243,28 @@ def run(paths, profile="release", ots=None, fontbakery=None, font_json=None, fac
         "charsets": _charsets(views, own),
         "languages": _languages(views),
         "errors": errors,
+        "off": [{**d, "title": c.title} for d in off for c in REGISTRY if c.id == d["check"] and in_level(c, level)],
+        "limits": [{"check": c, "title": next(x.title for x in checks if x.id == c), "value": n, "usual": limits.LIMITS[c].usual, "unit": limits.LIMITS[c].unit}
+                   for c, n in sorted(own_limits.items()) if any(x.id == c for x in checks)],
+        "since": None,
     }
     _measured(result, checks, views, status)
+    settle(result, decided)
+    if before:
+        result["since"] = history.since(before, result)
+    if keep:
+        keep.end()
+    return result
+
+
+def settle(result, decided):
+    """The result with these decisions in it, and with the counts and the verdict that follow from them."""
+    decided = decided if decisions.anything(decided) else None
+    decisions.settle(result["issues"], decided)
+    result["decided"] = None if decided is None else {
+        "project": decided["project"], "decisions": len(decided["decisions"]),
+        "unused": [{k: d[k] for k in ("check", "key", "decision", "note", "on", "title", "summary")} for d in decisions.unused(
+            result["issues"], decided, {c["id"] for c in result["checks"] if c["performed"]}, {x["style"] for x in result["inputs"]})]}
     result["summary"] = _summary(result)
     return result
 
@@ -285,6 +321,8 @@ def _aggregate(hits, today):
             "comment": "",
             "first_seen": today or datetime.date.today().isoformat(),
             "last_seen": today or datetime.date.today().isoformat(),
+            "since": None,
+            "_hits": hs,
             "_symptom_texts": list(c.symptoms),
             "rule": rules.for_issue(cid),
             "_places": [(fs[0], h.places) for h, fs in hs if h.places],
@@ -355,24 +393,6 @@ def _files_summary(files):
         ext = f.rsplit(".", 1)[-1].upper()
         counts[(lineage(f, ext if ext in ("WOFF", "WOFF2") else None) or "—", ext)] += 1
     return " · ".join(f"{lin + ' ' if lin != '—' else ''}{ext} {n}" for (lin, ext), n in sorted(counts.items()))
-
-
-def _title(views):
-    """'Acme Sans' for Acme Sans, Acme Sans App, Acme Sans VF…: the shared words."""
-    fams = []
-    for v in views:
-        fam = v.names.get("16") or v.family
-        if v.ok and fam and fam not in fams and len(fam) > 1 and fam.isprintable():
-            fams.append(fam)
-    if len(fams) <= 1:
-        return fams[0] if fams else ""
-    words = [f.split() for f in fams]
-    common = []
-    for parts in zip(*words):
-        if len(set(parts)) != 1:
-            break
-        common.append(parts[0])
-    return " ".join(common) if common else f"{fams[0]} and {len(fams) - 1} more"
 
 
 def _measured(result, checks, views, status):
@@ -516,10 +536,12 @@ def _languages(views):
 
 
 def _summary(result):
+    """The counts are of what is open; what the project has settled is counted apart."""
     table = {}
+    live = [i for i in result["issues"] if not i["settled"]]
     for cat in CATEGORIES:
-        row = {"fix": 0, "confirm": 0, "ok": 0, "symptoms": 0}
-        for i in result["issues"]:
+        row = {"fix": 0, "confirm": 0, "ok": 0, "symptoms": 0, "settled": sum(i["settled"] for i in result["issues"] if i["category"] == cat)}
+        for i in live:
             if i["category"] == cat:
                 row[i["action"]] += 1
                 row["symptoms"] += len(i["symptoms"])
@@ -540,14 +562,15 @@ def _summary(result):
             if found:
                 worst = min((i["action"] for i in found), key=ACTION_ORDER.get)
                 row["flagged"].append({"check": c["id"], "title": c["title"], "issues": [i["id"] for i in found],
-                                       "action": worst})
+                                       "action": worst, "settled": all(i["settled"] for i in found)})
         table[cat] = row
-    counts = Counter((i["action"], i["severity"]) for i in result["issues"])
-    return {"by_category": table, "issues": len(result["issues"]), "symptoms": len(result["symptoms"]),
+    counts = Counter((i["action"], i["severity"]) for i in live)
+    return {"by_category": table, "issues": len(live), "settled": len(result["issues"]) - len(live), "symptoms": len(result["symptoms"]),
             "by_action": {a: sum(n for (x, _), n in counts.items() if x == a) for a in ACTION_ORDER},
             "by_severity": {s: sum(n for (_, y), n in counts.items() if y == s) for s in SEVERITY_ORDER},
             "by_track": {t: {"title": title, "about": about,
-                             **{a: sum(1 for i in result["issues"] if i["track"] == t and i["action"] == a) for a in ACTION_ORDER}}
+                             "settled": sum(1 for i in result["issues"] if i["track"] == t and i["settled"]),
+                             **{a: sum(1 for i in live if i["track"] == t and i["action"] == a) for a in ACTION_ORDER}}
                          for t, (title, about) in tracks.TRACKS.items()},
             "verdict": _verdict(result),
             "not_performed": [c["title"] for c in result["checks"] if not c["performed"]],
@@ -556,7 +579,8 @@ def _summary(result):
 
 def _verdict(result):
     """The answer to "can it go out?", with what the answer rests on: a short run must not read like a full one."""
-    n = lambda action, *of: sum(1 for i in result["issues"] if i["action"] == action and i["track"] in of)
+    live = [i for i in result["issues"] if not i["settled"]]
+    n = lambda action, *of: sum(1 for i in live if i["action"] == action and i["track"] in of)
     fix, ask, late = n("fix", "text", "menu"), n("confirm", "text", "menu"), n("fix", "release")
     many = lambda k, word: f"{k} {word}{'' if k == 1 else 's'}"
     if fix:
@@ -581,5 +605,14 @@ def _verdict(result):
         limits.append(f"{'The font sources' if sources > 1 else 'The font source'} {'were' if sources > 1 else 'was'} checked as drawn: check the built fonts too before a release.")
     if result["level"] == "designer":
         limits.append("Drawing checks only: names, menus, installation and release details were not looked at.")
+    settled = Counter(i["decision"]["decision"] for i in result["issues"] if i["settled"])
+    if settled:
+        kinds = [f"{settled['accept']} accepted"] * bool(settled["accept"]) + [many(settled["false"], "false alarm")] * bool(settled["false"])
+        limits.append(f"{many(sum(settled.values()), 'finding')} {'is' if sum(settled.values()) == 1 else 'are'} settled and not counted here ({', '.join(kinds)}).")
+    if result["off"]:
+        limits.append(f"{many(len(result['off']), 'rule')} {'is' if len(result['off']) == 1 else 'are'} switched off for this project: {', '.join(d['title'] for d in result['off'][:3])}"
+                      + (f" and {len(result['off']) - 3} more." if len(result["off"]) > 3 else "."))
+    if result["limits"]:
+        limits.append("The project has limits of its own: " + "; ".join(f"{x['title']}, {x['value']:g} instead of {x['usual']:g} {x['unit']}" for x in result["limits"]) + ".")
     return {"state": state, "title": title, "fix": fix, "confirm": ask, "ok": n("ok", "text", "menu"),
-            "release": sum(1 for i in result["issues"] if i["track"] == "release"), "release_fix": late, "limits": limits}
+            "release": sum(1 for i in live if i["track"] == "release"), "release_fix": late, "settled": sum(settled.values()), "limits": limits}

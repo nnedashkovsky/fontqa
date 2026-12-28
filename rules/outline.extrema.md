@@ -26,7 +26,7 @@ It is a convention, not a law: ornaments and some designs skip extremes on purpo
 
 1. Each glyph's own contours are read (components are checked in the component glyph).
 2. For every curve, the check computes how far the curve goes beyond the range of its two end nodes, horizontally and vertically.
-3. A bulge of more than **0.2 % of the em** counts: 2 units of 1000, 4 units of 2048. Smaller ones are not visible, and conversion to TrueType curves makes them by itself.
+3. A bulge of more than **0.2 % of the em** counts: 2 units of 1000, 4 units of 2048. Smaller ones are not visible, and conversion to TrueType curves makes them by itself. A project drawn more loosely can set a limit of its own (*Decisions of this project*); the report then names it.
 4. The finding lists glyphs with the number of such curves and the largest bulge. If any glyph bulges by **1 % of the em or more**, the severity rises to **medium**: that is a clearly missing node, not rounding.
 5. In italics, the check also tries the curve with the slant removed. Glyphs whose nodes sit on the **slanted** extremes (a style some foundries use) are not listed; the finding only says how many there are.
 6. If more than 40 % of the glyphs are concerned, the font is drawn that way (a rough or cut outline) and the finding is **Harmless**.

@@ -6,6 +6,7 @@ its area; kerning as the value each pair of glyphs really gets, substitutions, p
 glyph is known to have been redrawn, the drawings laid over each other need the old font.
 """
 
+import datetime
 import hashlib
 import struct
 
@@ -18,6 +19,7 @@ from .checks.layout import _lookups
 SCHEMA = "fontqa/build 1"
 KINDS = ("CFF", "glyf")          # when a style comes in both, the first that both builds have is compared
 CONTAINERS = ("OTF", "TTF", "UFO", "WOFF", "WOFF2")
+EPOCH = datetime.datetime(1904, 1, 1)
 END_GLYPHS = 40_000              # glyphs × ends of axes measured in a variable font
 
 
@@ -319,14 +321,23 @@ def findings(result, all_facts):
     names = {f["path"]: label(f) for f in all_facts if not f.get("error")}
     return {"level": result["level"], "core": result["environment"]["core"],
             "scope": (result.get("scope") or {}).get("preset") or (result.get("scope") or {}).get("selection"),
-            "list": [{"check": i["check"], "title": i["title"], "summary": i["summary"], "action": i["action"], "severity": i["severity"],
+            "list": [{"check": i["check"], "title": i["title"], "summary": i["summary"], "action": i["action"], "severity": i["severity"], "settled": i["settled"],
                       "styles": sorted({names.get(p, p) for p in i["files"]})} for i in result["issues"]]}
 
 
 # ------------------------------------------------------------------ the file
 
-def take(views, result=None, progress=None):
-    """The build as one JSON object. `views`: FontViews; `result`: its inspection, when there was one."""
+def made(all_facts):
+    """When the build was made, by the newest file in it ('2026-12-28 14:05', the clock of the program that wrote it)."""
+    stamps = [f["modified"] for f in all_facts if f.get("modified")]
+    try:
+        return (EPOCH + datetime.timedelta(seconds=max(stamps))).strftime("%Y-%m-%d %H:%M") if stamps else None
+    except OverflowError:
+        return None
+
+
+def take(views, result=None, progress=None, measured=None):
+    """The build as one JSON object. `views`: FontViews; `result`: its inspection, when there was one; `measured`: measures a view when not `measure`."""
     from . import VERSION
     by_path = {v.rel: v for v in views}
     facts = [v.facts for v in views]
@@ -336,9 +347,9 @@ def take(views, result=None, progress=None):
         view = by_path[f["path"]]
         if progress:
             progress(n, len(todo), f["path"])
-        out.append({"label": name, **measure(view)})
+        out.append({"label": name, **(measured or measure)(view)})
         view.release()
-    return {"schema": SCHEMA, "core": VERSION, "files": sorted(f["path"] for f in facts), "styles": out, "findings": findings(result, facts)}
+    return {"schema": SCHEMA, "core": VERSION, "made": made(facts), "files": sorted(f["path"] for f in facts), "styles": out, "findings": findings(result, facts)}
 
 
 def check(data):

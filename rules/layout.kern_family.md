@@ -30,7 +30,7 @@ The check does not know how much kerning is right. It only knows what the family
 
 1. Kerning is read as programs apply it: groups, exceptions and subtables in their order, in thousandths of the em. Compared are pairs of Latin, Cyrillic and Greek letters, figures and punctuation, some 270 characters; pairs of two scripts are left out.
 2. The styles of one slope and width stand in a row from light to heavy. Three make a row. The styles of smaller rows (Regular, Italic, Bold, Bold Italic) are held against the whole family.
-3. **Lost**: every other style has at least 25 in one direction, this one 5 or less, or the opposite sign. At the end of a row the step must be larger than any other step in it: kerning that fades with the weight is a design.
+3. **Lost**: every other style has at least 25 in one direction (a project can set another limit), this one 5 or less, or the opposite sign. At the end of a row the step must be larger than any other step in it: kerning that fades with the weight is a design.
 4. **Several times more**: 2.5 times the largest value of the others and 80 more.
 5. The finding is a Fix when all others have 40 or more, otherwise a question. The pictures show the pair in this style and in its neighbours.
 

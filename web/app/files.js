@@ -12,12 +12,13 @@ import { call, engineReady } from "./engine.js";
 /* ---------- reading files ---------- */
 const PART_RE = /\.ufo\/|\.(designspace|fea)$/i;       // a file of a source, wherever it lies
 const PACKED_RE = /^[^/]+\.(zip|ufoz|ufo)$/i;          // an archive given by itself; Safari hands a .ufo over as a zip called .ufo
+export const isPart = (path) => PART_RE.test(path) || (PACKED_RE.test(path) && !FONT_RE.test(path));
 export const visible = (path) => !path.split("/").some((p) => p.startsWith(".") || p === "__MACOSX")
   && (FONT_RE.test(path) || PART_RE.test(path) || PACKED_RE.test(path));
 
 /* Files of sources out, one scratch font for each source in. Everything else stays. */
 export async function prepareSources(files) {
-  const plain = (f) => FONT_RE.test(f.path) && !PART_RE.test(f.path);
+  const plain = (f) => f.source || (FONT_RE.test(f.path) && !PART_RE.test(f.path));  // a scratch font made before stays
   const parts = files.filter((f) => !plain(f));
   // feature files alone are not a source
   if (!parts.some((f) => !/\.fea$/i.test(f.path) || /\.ufo\//i.test(f.path))) return files.filter(plain);
@@ -25,6 +26,10 @@ export async function prepareSources(files) {
   const made = await call("sources", { files: parts.map(({ path, buf }) => ({ path, buf })) });
   return [...files.filter(plain), ...made].sort((a, b) => (a.path < b.path ? -1 : 1));
 }
+
+/* handles of what is dropped, where the browser gives them: a folder can be looked at again without a new drop (watch.js).
+   They must be asked for while the drop is being handled */
+export const handlesOf = (dt) => Promise.all([...dt.items].filter((i) => i.kind === "file").map((i) => i.getAsFileSystemHandle?.().catch(() => null)));
 
 export async function fromDrop(dt) {
   const entries = [...dt.items].map((i) => i.webkitGetAsEntry && i.webkitGetAsEntry()).filter(Boolean);
@@ -58,12 +63,18 @@ export async function readAll(items) {
 }
 
 let faceSeq = 0;
+const faces = new Map();
+/* fonts that left the set go out of the browser too, once the test page has drawn the new ones */
+export function dropFaces(files) {
+  setTimeout(() => { for (const f of files) if (f.face) { document.fonts.delete(faces.get(f.face)); faces.delete(f.face); } }, 5000);
+}
 export async function loadFace(f) {
   const family = "chk" + (++faceSeq);
   try {
     const ff = new FontFace(family, f.buf.slice(0));
     await ff.load();
     document.fonts.add(ff);
+    faces.set(family, ff);
     f.face = family; f.ots = "ok";
   } catch (err) {
     // of a scratch font the browser's opinion says nothing about the source
@@ -78,7 +89,8 @@ export function dropZone(el, onItems, input) {
   el.addEventListener("dragleave", () => el.classList.remove("over"));
   el.addEventListener("drop", async (e) => {
     e.preventDefault(); el.classList.remove("over");
-    onItems(await fromDrop(e.dataTransfer));
+    const handles = handlesOf(e.dataTransfer);
+    onItems(await fromDrop(e.dataTransfer), await handles);
   });
   if (input) {
     el.addEventListener("click", () => input.click());

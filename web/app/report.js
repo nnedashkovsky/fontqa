@@ -1,11 +1,16 @@
 /* The report in its frame, the tabs, and the files to download. */
 
 import { $, esc, state } from "./base.js";
+import { compareWithBuild } from "./changes.js";
 import { call } from "./engine.js";
+import { decide, renderProject, saveDecisions } from "./project.js";
 import { showOnBench } from "./testpage.js";
 import { postTheme } from "./theme.js";
+import { toast } from "./toast.js";
 
 /* ---------- report view: a tab of its own, as tall as the report ---------- */
+const listeners = [];
+export const onTab = (fn) => { listeners.push(fn); };
 export function showTab(name) {
   state.tab = name;
   $("#tab-new").hidden = name === "changes";  // it opens the report; the comparison has a file of its own
@@ -18,8 +23,10 @@ export function showTab(name) {
   for (const [id, tab] of [["#report-view", "report"], ["#inventory", "inventory"], ["#testpage", "testpage"], ["#changes", "changes"]]) {
     $(id).classList.toggle("tab-off", name !== tab);
   }
+  listeners.forEach((fn) => fn(name));
 }
 export function resetReportView() {
+  state.report = null;
   $("#tabs").hidden = true;
   $("#report-view").hidden = true;
   $("#report-view").innerHTML = "";
@@ -41,8 +48,17 @@ $("#tabs").addEventListener("keydown", (e) => {
 });
 // messages from the report: its height, and where a link inside it wants the page to scroll
 window.addEventListener("message", (e) => {
-  const f = [$("#report-frame"), $("#changes-frame")].find((x) => x && x.contentWindow === e.source);
+  const f = [$("#report-frame"), $("#report-next"), $("#changes-frame")].find((x) => x && x.contentWindow === e.source);
   if (!f || !e.data || typeof e.data !== "object") return;
+  if (f.id === "report-frame" && e.data.fontqa === "decide") {
+    const { key, check, kind, note, state: look } = e.data;
+    if ([key, check, note].every((x) => typeof x === "string") && [null, "accept", "false", "todo", "off"].includes(kind)) {
+      decide({ key, check, kind, note: note.slice(0, 500), look }).catch((err) => { f.contentWindow.postMessage({ fontqa: "undecided" }, "*"); toast(String(err.message).trim().split("\n").pop()); });
+    }
+  }
+  if (f.id === "report-frame" && e.data.fontqa === "changes" && state.report?.before) { showTab("changes"); compareWithBuild(state.report.before); }
+  if (f.id === "report-frame" && e.data.fontqa === "state" && asked) asked(e.data.state);
+  if (f.id === "report-next" && e.data.fontqa === "restored") arrive(f, e.data.y);
   if (e.data.fontqa === "height" && Number.isFinite(e.data.h)) f.style.height = Math.max(420, Math.ceil(e.data.h) + 2) + "px";
   if (e.data.fontqa === "show" && Number.isFinite(e.data.top) && Number.isFinite(e.data.bottom)) {  // scroll only as far as needed
     const at = f.getBoundingClientRect().top, top = at + e.data.top - 60, bottom = at + e.data.bottom + 60;
@@ -64,9 +80,51 @@ export function openFinding(id) {
   $("#report-frame").contentWindow.postMessage({ fontqa: "open", id }, "*");
 }
 
+/* ---------- the same set again: after a decision, after an export ---------- */
+// the new report is drawn out of sight, opened where the old one was open, and takes its place in one step
+let asked = null, coming = null;  // coming: how the old one looked, while the new one is on its way
+const lookOf = (frame) => new Promise((done) => {
+  asked = (x) => { asked = null; done(x); };
+  frame.contentWindow.postMessage({ fontqa: "state?" }, "*");
+  setTimeout(() => asked && asked(null), 600);
+});
+const newFrame = (id) => {
+  // allow-scripts only: the report is the file that gets downloaded and must not reach this page;
+  // popups let its "rule" links open in a new tab, and the page and the report talk by messages
+  const frame = Object.assign(document.createElement("iframe"), { id, title: "Inspection report", allow: "clipboard-write" });
+  frame.setAttribute("sandbox", "allow-scripts allow-popups allow-popups-to-escape-sandbox");
+  return frame;
+};
+const greet = (frame) => { postTheme(); if (state.project) frame.contentWindow.postMessage({ fontqa: "decisions", changes: !!state.report?.before }, "*"); };
+export async function swapReport(out, look) {
+  const old = $("#report-frame");
+  if (!old) return;
+  look = look || await lookOf(old);
+  $("#report-next")?.remove();
+  coming = look;
+  const frame = newFrame("report-next"), here = () => $("#report-next") === frame;
+  frame.onload = () => {
+    greet(frame);
+    if (look) frame.contentWindow.postMessage({ fontqa: "restore", state: look }, "*");
+    setTimeout(() => { if (here()) arrive(frame, null); }, look ? 3000 : 0);  // whatever happens in there, the new report comes up
+  };
+  frame.srcdoc = out.html;
+  $("#report-view").append(frame);
+}
+/* the finding the reader was at stays where it was on the screen */
+function arrive(frame, y) {
+  const old = $("#report-frame"), focus = document.activeElement === old, seen = Number.isFinite(coming?.y) && Number.isFinite(y);
+  const was = old.getBoundingClientRect().top + (seen ? coming.y : 0);
+  old.remove();
+  frame.id = "report-frame";
+  coming = null;
+  if (seen && !$("#report-view").classList.contains("tab-off")) window.scrollBy({ top: frame.getBoundingClientRect().top + y - was, behavior: "instant" });
+  if (focus) frame.focus({ preventScroll: true });
+}
+
 function slug(s) { return String(s || "fonts").replace(/[^A-Za-z0-9]+/g, "-").replace(/^-|-$/g, ""); }
 
-export function renderInspection(out) {
+export function renderInspection(out, look, again) {
   const r = out.issues;
   const base = `${slug(r.title)}-${r.date}${r.scope && r.scope.partial ? "-partial" : ""}`;
   $("#insp-result").innerHTML = `
@@ -74,27 +132,33 @@ export function renderInspection(out) {
       <button class="btn" data-get="html" title="${esc(base)}-report.html">report.html</button>
       <button class="btn" data-get="xlsx" title="${esc(base)}-report.xlsx">report.xlsx</button>
       <button class="btn" data-get="json" title="${esc(base)}-issues.json">issues.json</button>
+      <button class="btn" id="insp-decisions" title="What was decided about the findings, for the folder of the fonts" hidden>decisions.json</button>
     </div>
     ${(out.pages || []).length ? `<details class="insp-att"><summary>Attachments · ${out.pages.length}</summary><div class="insp-dl">` +
       out.pages.map((n) => `<button class="btn" data-page="${esc(n)}">${esc(n)}</button>`).join("") + `</div></details>` : ""}
     ${r.errors.length ? `<p class="note">${r.errors.length} check${r.errors.length > 1 ? "s" : ""} stopped with an error; the report names them under Scope.</p>` : ""}`;
-  // allow-scripts only: the report is the file that gets downloaded and must not reach this page;
-  // popups let its "rule" links open in a new tab, and the page and the report talk by messages
-  $("#report-view").innerHTML = `<iframe id="report-frame" title="Inspection report" sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox" allow="clipboard-write"></iframe>`;
-  const frame = $("#report-frame");
-  frame.onload = () => postTheme();
-  frame.srcdoc = out.html;
-  $("#tabs").hidden = false;
-  $("#report-view").hidden = false;
-  document.body.classList.add("has-report");
-  $("#setup").open = false;  // the choice stays one click away, the report comes up
-  showTab("report");
+  renderProject();
+  if (again && $("#report-frame")) swapReport(out, look);
+  else {
+    const frame = newFrame("report-frame");
+    frame.onload = () => greet(frame);
+    frame.srcdoc = out.html;
+    $("#report-view").replaceChildren(frame);
+    $("#tabs").hidden = false;
+    $("#report-view").hidden = false;
+    document.body.classList.add("has-report");
+    $("#setup").open = false;  // the choice stays one click away, the report comes up
+    showTab("report");
+  }
   $("#tab-new").onclick = () => {
+    out = state.report;  // a decision may have changed it
     const url = URL.createObjectURL(new Blob([out.html], { type: "text/html" }));
     window.open(url, "_blank");
     setTimeout(() => URL.revokeObjectURL(url), 60000);
   };
   $("#insp-result").onclick = async (e) => {
+    out = state.report;
+    if (e.target.closest("#insp-decisions")) return saveDecisions();
     const pg = e.target.closest("[data-page]");
     if (pg) {
       const name = pg.dataset.page;

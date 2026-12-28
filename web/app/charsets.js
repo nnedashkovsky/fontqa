@@ -7,7 +7,7 @@ import { call } from "./engine.js";
 function saveCharsets() {
   try { localStorage.setItem("fontqa:charsets", JSON.stringify(state.charsets.map(({ name, text, filename }) => ({ name, text, filename })))); } catch (e) { /* storage may be blocked */ }
 }
-function renderCharsets() {
+export function renderCharsets() {
   $("#own-count").textContent = state.charsets.length ? `· ${state.charsets.length} set${state.charsets.length > 1 ? "s" : ""}` : "";
   $("#own-list").innerHTML = state.charsets.map((c, i) =>
     `<div class="own-item"><b>${esc(c.name)}</b><span class="muted">${c.count} characters</span><button data-rm="${i}">Remove</button></div>`).join("");

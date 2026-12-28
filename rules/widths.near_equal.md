@@ -23,7 +23,7 @@ Bigger differences are left alone: a letter that is 20 units wider in Bold is de
 ## How it is checked
 
 1. Static styles of one family and line are compared, uprights and italics apart. At least three styles are needed to see what is "usual".
-2. For every glyph present in all of them, the widths are compared. If the spread is more than 2 units, the glyph is skipped as designed.
+2. For every glyph present in all of them, the widths are compared. If the spread is more than 2 units, the glyph is skipped as designed. A project can set another limit (*Decisions of this project*).
 3. The expected width is the most common one; on a tie, the rounder number (1000 rather than 1001). It must appear in at least 40% of the styles.
 4. The styles where the width differs are listed per glyph.
 

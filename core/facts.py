@@ -92,7 +92,7 @@ def file_facts(path, relpath, data=None):
         out.update(font_facts(font))
         if sources.TABLE in font:
             out["source"] = json.loads(font[sources.TABLE].data.decode("utf-8"))
-            out["format"], out["size"] = "UFO", out["source"]["size"]
+            out["format"], out["size"], out["modified"] = "UFO", out["source"]["size"], None  # the date of the scratch font says nothing
     except Exception as exc:  # a broken font is a finding, not a crash
         out["error"] = f"{type(exc).__name__}: {exc}"
     return out
@@ -105,6 +105,7 @@ def font_facts(font):
         "outline": ("CFF2" if "CFF2" in tables else "CFF" if "CFF " in tables
                     else "glyf" if "glyf" in tables else None),
         "names": _names(font),
+        "modified": font["head"].modified,
     }
     win = facts["names"]["windows"]
     facts["style"] = _style(font, win)

@@ -3,15 +3,22 @@
    The page owns files, browser font loading and drawing; the worker owns Python. */
 
 import { $, FONT_RE, state } from "./base.js";
-import { restoreCharsets } from "./charsets.js";
+import { renderCharsets, restoreCharsets } from "./charsets.js";
 import { call, engineReady } from "./engine.js";
 import { dropZone, fromInput, readAll } from "./files.js";
 import { runInspection, setupLevels } from "./inspection.js";
+import { readLink } from "./link.js";
 import { compareUrl, compareWith, runProbe } from "./probes.js";
+import { takeDecisions } from "./project.js";
 import { loadServerFolder, setRefs } from "./references.js";
-import { setTarget } from "./target.js";
+import { addToTarget, setTarget } from "./target.js";
+import { offerLast, pickFolder, watch, watcher } from "./watch.js";
 
-engineReady.then(() => { setupLevels(state.env.levels); restoreCharsets(); });
+engineReady.then(async () => {
+  setupLevels(state.env.levels);
+  await restoreCharsets();
+  if (await readLink()) renderCharsets();
+});
 
 async function takeFontJson(items) {
   const fj = items.find((i) => /(^|\/)font\.json$/i.test(i.path));
@@ -26,12 +33,24 @@ async function takeFontJson(items) {
 // a .ufo is a registered package on a Mac with a font editor, and Safari greys it out whatever the filter says: without the
 // filter it can be picked, and comes over as a zip
 if (/Safari\//.test(navigator.userAgent) && !/Chrome|Chromium|CriOS|Edg|OPR|Firefox|FxiOS/.test(navigator.userAgent)) for (const id of ["#in-files", "#in-old-files"]) $(id).removeAttribute("accept");
-dropZone($("#drop"), async (items) => { await takeFontJson(items); await setTarget(await readAll(items)); });
+/* a set as it comes from a drop or a dialog: what lies beside the fonts, the fonts, and the folder to watch */
+async function open(items, handles) {
+  $("#pick-last").hidden = true;
+  await takeFontJson(items);
+  await takeDecisions(items);
+  watch(null);
+  if (await setTarget(await readAll(items))) watch(handles, items);
+}
+dropZone($("#drop"), open);
 dropZone($("#drop-fj"), async (items) => { await takeFontJson(items); });
 $("#pick-files").onclick = () => $("#in-files").click();
-$("#pick-dir").onclick = () => $("#in-dir").click();
-$("#in-files").onchange = async () => { const it = fromInput($("#in-files")); await takeFontJson(it); await setTarget(await readAll(it)); $("#in-files").value = ""; };
-$("#in-dir").onchange = async () => { const it = fromInput($("#in-dir")); await takeFontJson(it); await setTarget(await readAll(it)); $("#in-dir").value = ""; };
+$("#pick-dir").onclick = async () => {
+  const picked = await pickFolder();  // a folder picked this way can be watched
+  if (!picked) $("#in-dir").click(); else if (picked.items.length) open(picked.items, picked.handles);
+};
+$("#pick-more").onclick = () => $("#in-more").click();
+for (const id of ["#in-files", "#in-dir"]) $(id).onchange = async () => { const items = fromInput($(id)); $(id).value = ""; await open(items); };
+$("#in-more").onchange = async () => { const items = fromInput($("#in-more")); $("#in-more").value = ""; await addToTarget(await readAll(items)); };
 dropZone($("#drop-ref"), async (items) => {
   const mine = (await readAll(items.filter((i) => FONT_RE.test(i.path)))).map((f) => ({ ...f, path: "yours/" + f.path.split("/").pop(), custom: true }));
   await setRefs([...state.refs.filter((r) => !mine.some((m) => m.path === r.path)), ...mine]);
@@ -66,4 +85,6 @@ try {
   }
 })();
 
-window.checker = { state, call, runProbe, compareUrl, setTarget, loadServerFolder, runInspection };
+offerLast(open);
+
+window.checker = { state, call, runProbe, compareUrl, setTarget, loadServerFolder, runInspection, open, watcher };

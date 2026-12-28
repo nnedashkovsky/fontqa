@@ -3,8 +3,11 @@
    The page posts {id, cmd, ...}; the worker answers {id, ok, result|error} and
    streams {type:"progress"} while it works. Fonts are written into Pyodide's
    in-memory file system under /in/<role>/<path>, so the Python core sees the
-   same relative paths the terminal run sees. Facts are cached in IndexedDB by
-   sha256 + a fingerprint of core/facts.py: a second look at the same delivery skips parsing.
+   same relative paths the terminal run sees. What the core keeps from one question
+   to the next (the last run, the build before) lives in core/session.py. Facts are
+   cached in IndexedDB by sha256 + a fingerprint of core/facts.py: a second look at the
+   same delivery skips parsing. The builds of a project are kept there too: what was
+   found, and measurements to compare with, no outlines.
 
    harfbuzzjs is loaded here too and exposed as self.hb; core/hbshim.py turns
    it into `uharfbuzz` for Python. */
@@ -67,7 +70,7 @@ async function boot() {
   for (const [f, text] of Object.entries(files.rules)) py.FS.writeFile("/app/rules/" + f, text);
   py.runPython(`import sys\nif "/app" not in sys.path: sys.path.insert(0, "/app")`);
   env = JSON.parse(py.runPython(`import json\nfrom core.inventory import environment\njson.dumps(environment())`));
-  env.levels = JSON.parse(py.runPython(`import json\nfrom core import levels\nfrom core.checks import load_all, PRESETS, CATEGORIES, catalog\nload_all()\njson.dumps({"css": levels.CSS, "panel": levels.panel(), "presets": PRESETS, "categories": CATEGORIES, "catalog": catalog()})`));
+  env.levels = JSON.parse(py.runPython(`import json\nfrom core import levels\nfrom core.checks import load_all, PRESETS, CATEGORIES, catalog\nfrom core import limits\nload_all()\njson.dumps({"css": levels.CSS, "panel": levels.panel(), "presets": PRESETS, "categories": CATEGORIES, "catalog": catalog(), "limits": limits.catalog()})`));
   env.harfbuzz = self.hb.version_string();
   env.pyodide = py.version;
   env.bundle = files.hash;
@@ -104,19 +107,30 @@ for name in json.loads(PKGS):
 `);
 }
 
-/* ---------- facts cache (IndexedDB) ---------- */
+/* ---------- what stays in this browser (IndexedDB) ---------- */
 
+let opened = null;
 function idb() {
-  return new Promise((resolve, reject) => {
-    const req = indexedDB.open("fontqa", 2);
-    req.onupgradeneeded = () => {
-      for (const s of ["facts", "blobs"]) {
-        if (!req.result.objectStoreNames.contains(s)) req.result.createObjectStore(s);
-      }
-    };
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
-  });
+  if (!opened) {
+    opened = new Promise((resolve, reject) => {
+      const req = indexedDB.open("fontqa", 3);
+      req.onupgradeneeded = () => {
+        for (const s of ["facts", "blobs", "builds", "snaps"]) {
+          if (!req.result.objectStoreNames.contains(s)) req.result.createObjectStore(s);
+        }
+      };
+      req.onblocked = () => reject(new Error("a page of an older version is open in another tab"));
+      req.onsuccess = () => {
+        const db = req.result;
+        db.onversionchange = () => { db.close(); opened = null; };
+        db.onclose = () => { opened = null; };
+        resolve(db);
+      };
+      req.onerror = () => reject(req.error);
+    });
+    opened.catch(() => { opened = null; });
+  }
+  return opened;
 }
 
 async function cacheGet(keys, storeName = "facts") {
@@ -147,6 +161,60 @@ async function sha256(buf) {
   return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
+/* The builds of a project, oldest first: {id, project, at, entry, snap}. `entry` is what core/history.py keeps of an
+   inspection; `snap` says that measurements of the build lie in the store beside it. The id sorts by time. */
+const KEEP_BUILDS = 30;  // the last ones; of older ones the last of every day
+const buildId = (project, at) => `${project}|${String(Math.round(at)).padStart(15, "0")}`;
+
+async function buildsOf(project) {
+  try {
+    const db = await idb();
+    return await new Promise((res, rej) => {
+      const r = db.transaction("builds").objectStore("builds").getAll(IDBKeyRange.bound(project + "|", project + "|\uffff"));
+      r.onsuccess = () => res(r.result.sort((a, b) => a.at - b.at));
+      r.onerror = () => rej(r.error);
+    });
+  } catch (e) { return []; }
+}
+
+async function dropBuilds(ids) {
+  if (!ids.length) return;
+  try {
+    const db = await idb();
+    const tx = db.transaction(["builds", "snaps"], "readwrite");
+    for (const id of ids) { tx.objectStore("builds").delete(id); tx.objectStore("snaps").delete(id); }
+    await new Promise((res) => { tx.oncomplete = res; tx.onerror = res; });
+  } catch (e) { /* nothing was kept */ }
+}
+
+/* older builds are thinned out to one a day */
+async function thin(project) {
+  const old = (await buildsOf(project)).slice(0, -KEEP_BUILDS);
+  await dropBuilds(old.filter((b, i) => old[i + 1] && b.entry.when.slice(0, 10) === old[i + 1].entry.when.slice(0, 10)).map((b) => b.id));
+}
+
+const filesOf = (facts) => Object.fromEntries(facts.map((f) => [f.path, (f.source || f).sha256.slice(0, 16)]));
+const sameFiles = (a, b) => Object.keys(a).length === Object.keys(b).length && Object.keys(a).every((p) => a[p] === b[p]);
+
+/* the measurements of a build, packed by Python a moment ago, beside its entry */
+const PACKED = "/tmp/snapshot.z";
+async function keepSnap(build) {
+  await cachePut([[build.id, py.FS.readFile(PACKED).slice().buffer]], "snaps");
+  await cachePut([[build.id, { ...build, snap: true }]], "builds");
+  await thin(build.project);
+}
+
+/* the measurements of builds, written where Python reads them */
+async function snapFiles(ids) {
+  const found = await cacheGet(ids, "snaps");
+  py.FS.mkdirTree("/in/builds");
+  return ids.filter((id) => found[id]).map((id, n) => {
+    const file = `/in/builds/${n}.z`;
+    py.FS.writeFile(file, new Uint8Array(found[id]));
+    return { build: id, file };
+  });
+}
+
 /* ---------- commands ---------- */
 
 function writeFiles(role, files) {
@@ -165,8 +233,11 @@ async function runPy(code, args) {
   return JSON.parse(out);
 }
 
+let known = new Map();  // sha256 -> facts of the set in the engine: a file that stayed is not read again
+
 const commands = {
-  async inventory({ role, files }) {
+  /* `files` are written; a set exported again names all its files in `shas` {path: hash} and brings only the changed ones */
+  async inventory({ role, files, shas: named, again }) {
     if (role === "previous") {  // another previous build: nothing of the last one stays
       await runPy(`
 import json, shutil
@@ -174,22 +245,29 @@ shutil.rmtree("/in/previous", ignore_errors=True)
 json.dumps(1)
 `);
     }
+    const shas = named || Object.fromEntries(await Promise.all(files.map(async (f) => [f.path, await sha256(f.buf)])));
+    const paths = Object.keys(shas);
+    if (role === "target") {
+      if (!again) known = new Map();
+      await runPy(`
+import json
+from core.session import here
+a = json.loads(ARGS)
+json.dumps(here.place(a["paths"], a["fresh"], a["again"]))
+`, { paths, fresh: files.map((f) => f.path), again: !!again });
+    }
     writeFiles(role, files);
-    const shas = await Promise.all(files.map((f) => sha256(f.buf)));
-    const keys = shas.map((s) => `${env.facts_rev}:${s}`);
-    const hits = await cacheGet(keys);
+    const asked = Object.values(shas).filter((s) => !known.has(s));
+    const hits = await cacheGet(asked.map((s) => `${env.facts_rev}:${s}`));
     const cached = {};
-    shas.forEach((s, i) => { if (hits[keys[i]]) cached[s] = hits[keys[i]]; });
+    for (const s of Object.values(shas)) { const f = known.get(s) || hits[`${env.facts_rev}:${s}`]; if (f) cached[s] = f; }
     const inv = await runPy(`
 import json
-from core import bench, inventory
+from core.session import here
 a = json.loads(ARGS)
-if a["role"] == "target":
-    bench.reset()
-paths = [(f"/in/{a['role']}/{p}", p) for p in a["paths"]]
-facts = inventory.facts_for(paths, a["cached"], progress=lambda n, t, p: progress_js(n, t, p))
-json.dumps(inventory.build(facts, role=a["role"]), ensure_ascii=False, sort_keys=True)
-`, { role, paths: files.map((f) => f.path), cached });
+json.dumps(here.inventory(a["role"], a["paths"], a["cached"], a["shas"], lambda n, t, p: progress_js(n, t, p)), ensure_ascii=False, sort_keys=True)
+`, { role, paths, cached, shas });
+    if (role === "target") known = new Map(inv.files.filter((f) => !f.error).map(({ path, lineage, ...rest }) => [rest.sha256, rest]));
     const fresh = inv.files.filter((f) => !f.error && !cached[f.sha256]);
     await cachePut(fresh.map((f) => {
       const { path, lineage, ...rest } = f;
@@ -278,8 +356,12 @@ json.dumps(r, ensure_ascii=False, sort_keys=True)
     return { setup, result };
   },
 
-  async inspect({ role, paths, facts, ots, fontbakery, fontJson, refs, attachments, profile, level, preset, only, charsets }) {
+  async inspect({ role, paths, facts, ots, fontbakery, fontJson, attachments, profile, level, preset, only, charsets, project, decided, when }) {
     const t0 = performance.now();
+    // the build before, for "new since the last build"; a build looked at twice stays one
+    const past = role === "target" && project ? await buildsOf(project) : [], files = filesOf(facts);
+    const twin = past.find((b) => sameFiles(b.entry.files, files));
+    const before = past.filter((b) => b !== twin && (!twin || b.at < twin.at)).at(-1);
     let fb = null;
     if (fontbakery) {
       status("preparing Font Bakery");
@@ -306,31 +388,21 @@ json.dumps(probes.run_fontbakery([(f"/in/{a['role']}/{p}", p) for p in a["paths"
     status("inspecting");
     py.globals.set("stage_js", (text) => post({ type: "stage", text }));
     const out = await runPy(`
-import base64, json
+import json
 from core import hbshim
 hbshim.install()  # vf.vs_static shapes text through the uharfbuzz API
-from core.inspection import run
-from core.report_html import render as render_html
-a = json.loads(ARGS)
-facts = [dict(f) for f in a["facts"]] if a["facts"] else None
-paths = [(f"/in/{a['role']}/{p}", p) for p in a["paths"]]
 from core.charset_input import parse as parse_charset
+from core.session import here
+a = json.loads(ARGS)
 own = {c["name"]: parse_charset(c["text"], c.get("filename")) for c in (a["charsets"] or [])}
 prof = None
 if a["profile"]:  # window.checker.runInspection({profile: true}) — where the browser spends its time
     import cProfile
     prof = cProfile.Profile()
     prof.enable()
-r = run(paths, ots=a["ots"], fontbakery=a["fb"],
-        font_json=a["fontJson"], facts=facts, progress=lambda n, t, p: progress_js(n, t, p), level=a["level"],
-        preset=a["preset"], only=a["only"], stage=lambda text: stage_js(text), charsets=own)
-names, extra = [], ""
-if a["attachments"]:
-    stage_js("attachments")
-    from core import attachments as att
-    views = att.views_for(paths, facts)
-    names = att.names(views, bool(r.get("menus")))
-    extra = att.specimen_section(views)
+out = here.inspect(a["role"], a["paths"], a["facts"], ots=a["ots"], fontbakery=a["fb"], font_json=a["fontJson"], level=a["level"], preset=a["preset"], only=a["only"],
+                   charsets=own, attached=a["attachments"], decided=a["decided"], before=a["before"], same=a["same"], when=a["when"],
+                   progress=lambda n, t, p: progress_js(n, t, p), stage=lambda text: stage_js(text))
 profile = ""
 if prof:
     import io, pstats
@@ -340,11 +412,52 @@ if prof:
     buf.write(chr(10) + "--- by own time" + chr(10))  # no backslashes inside the JS template
     pstats.Stats(prof, stream=buf).sort_stats("tottime").print_stats(40)
     profile = buf.getvalue()
-stage_js("report")
-json.dumps({"issues": r, "profile": profile, "html": render_html(r, extra, names), "pages": names}, ensure_ascii=False, sort_keys=True)
-`, { role, paths, facts, ots, fb, fontJson, refs: refs || [], attachments: attachments !== false, profile: !!profile, level: level || "designer", preset: preset || null, only: only || null, charsets: charsets || [] });
+json.dumps({**out, "profile": profile, "stood": here.stood()}, ensure_ascii=False, sort_keys=True)
+`, { role, paths, facts, ots, fb, fontJson: fontJson || null, attachments: attachments !== false, profile: !!profile, level: level || "designer", preset: preset || null, only: only || null,
+      charsets: charsets || [], decided: decided || null, before: before ? before.entry : null, same: twin ? twin.entry : null, when: when || "" });
     out.ms = Math.round(performance.now() - t0);
+    if (role === "target" && project) {
+      const at = twin ? twin.at : Math.max(Date.now(), past.length ? past.at(-1).at + 1 : 0);
+      await cachePut([[buildId(project, at), { id: buildId(project, at), project, at, entry: out.entry, snap: !!(twin && twin.snap) }]], "builds");
+      await thin(project);
+    }
+    // the build before can be compared with when it has been measured, or when its fonts are still here
+    out.before = before && (before.snap || (out.stood && sameFiles(out.stood, before.entry.files))) ? before.id : null;
+    delete out.stood;
     return out;
+  },
+
+  // the report with other decisions in it; nothing is measured again
+  async settle({ decided }) {
+    return runPy(`
+import json
+from core.session import here
+json.dumps(here.settle(json.loads(ARGS)["decided"]), ensure_ascii=False, sort_keys=True)
+`, { decided });
+  },
+  async decide({ decided, key, kind, note, on }) {
+    return runPy(`
+import json
+from core.session import here
+a = json.loads(ARGS)
+json.dumps(here.decide(a["decided"], a["key"], a["kind"], a["note"], a["on"]), ensure_ascii=False, sort_keys=True)
+`, { decided: decided || null, key, kind: kind || null, note: note || "", on: on || "" });
+  },
+  // a file of decisions: checked, laid over what the browser has, written as text
+  async decisions({ mine, other }) {
+    return runPy(`
+import json
+from core import decisions
+a = json.loads(ARGS)
+try:
+    data = decisions.check(a["mine"]) if a["mine"] else decisions.empty()
+    if a["other"] is not None:
+        data = decisions.merge(data, decisions.check(a["other"]))
+    out = {"decided": data, "text": decisions.dump(data)}
+except decisions.DecisionError as err:
+    out = {"error": str(err)}
+json.dumps(out, ensure_ascii=False)
+`, { mine: mine || null, other: other ?? null });
   },
 
   // a person's character set is read here too, so the page can say at once whether it parses and how many characters it has
@@ -369,9 +482,8 @@ if a["name"] == "menus.html":
     html = att.menus_page(a["issues"])
 else:
     att.REF_DIR = "/in/reference/PT-EXPERT_FONTS"
-    paths = [(f"/in/target/{p}", p) for p in a["paths"]]
-    facts = [dict(f) for f in a["facts"]]
-    views = att.views_for(paths, facts)
+    from core.session import here
+    views = here.views("target", a["paths"], a["facts"])
     up, it = att.default_refs([(p.split("/")[-1].rsplit(".", 1)[0], f"/in/reference/{p}") for p in a["refs"]])
     html = att.build_one(views, a["name"], up, it, a["title"])
 json.dumps({"html": html})
@@ -401,36 +513,113 @@ json.dumps(bench.call(a["fn"], f"/in/target/{a['path']}", a["facts"], a["args"])
   },
 
   // a build measured into a file, to compare a later one with it when the fonts are not kept (core/snapshot.py)
-  async snapshot({ paths, facts, issues }) {
+  async snapshot({ paths, facts, project }) {
+    const data = await runPy(`
+import json
+from core.session import here
+a = json.loads(ARGS)
+data = here.snapshot("target", a["paths"], a["facts"], progress=lambda n, t, p: progress_js(n, t, p))
+here.pack(data, a["into"])
+json.dumps(data, ensure_ascii=False)
+`, { paths, facts, into: PACKED });
+    const build = project && (await buildsOf(project)).find((b) => sameFiles(b.entry.files, filesOf(facts)));
+    if (build && !build.snap) await keepSnap(build);
+    return data;
+  },
+
+  // what changed against an older build: fonts written under /in/previous before, a snapshot, a build kept here ({build}),
+  // or {last: true}, the set that stood in the engine before this one
+  async changes({ previous, paths, facts }) {
+    status("comparing the builds");
+    if (previous.build) {
+      const [found] = await snapFiles([previous.build]);
+      if (!found) return { error: "the measurements of this build are not kept any more" };
+      previous = found;
+    }
     return runPy(`
 import json
 from core import snapshot
-from core.fontview import FontView
+from core.session import here
 a = json.loads(ARGS)
-views = [FontView(f"/in/target/{p}", dict(f)) for p, f in zip(a["paths"], a["facts"])]
-json.dumps(snapshot.take(views, a["issues"], progress=lambda n, t, p: progress_js(n, t, p)), ensure_ascii=False)
-`, { paths, facts, issues: issues || null });
-  },
-
-  // what changed against an older build, given as fonts (written under /in/previous before) or as a snapshot
-  async changes({ previous, paths, facts, issues }) {
-    status("comparing the builds");
-    return runPy(`
-import json
-from core import changes, changes_html, snapshot
-from core.fontview import FontView
-a = json.loads(ARGS)
-def side(role, x):
-    if x.get("saved") is not None:
-        return changes.Side(saved=x["saved"])
-    return changes.Side([FontView(f"/in/{role}/{p}", dict(f)) for p, f in zip(x["paths"], x["facts"])], x["issues"])
 try:
-    r = changes.compare(side("previous", a["previous"]), side("target", a), progress=lambda n, t, p: progress_js(n, t, p))
-    out = {"result": r, "html": changes_html.render(r)}
+    out = here.changes(a["previous"], a["paths"], a["facts"], lambda n, t, p: progress_js(n, t, p))
 except snapshot.SnapshotError as err:
     out = {"error": str(err)}
 json.dumps(out, ensure_ascii=False)
-`, { previous, paths, facts, issues: issues || null });
+`, { previous, paths, facts });
+  },
+
+  // the fonts a snapshot of the set would measure, none of a build too big to be measured without being asked
+  async worth() {
+    return runPy(`
+import json
+from core.session import here
+json.dumps(here.worth())
+`);
+  },
+  // one font at a time, when nobody asks anything: a question of the page waits for one font, not for the family
+  async measure({ path }) {
+    return runPy(`
+import json
+from core.session import here
+json.dumps(here.measure(json.loads(ARGS)["path"]))
+`, { path });
+  },
+
+  // keeps the measurements of a build with its entry: of the one just inspected, or of an older one whose fonts lie under /in/previous
+  async remember({ project, paths, facts, older }) {
+    const list = await buildsOf(project), files = older ? older.entry.files : filesOf(facts);
+    let build = list.find((b) => sameFiles(b.entry.files, files));
+    if (!build && older) {
+      let at = Date.parse(older.entry.when.replace(" ", "T")) || (list.length ? list[0].at : Date.now()) - 1;
+      while (list.some((b) => b.at === at)) at--;
+      build = { id: buildId(project, at), project, at, entry: older.entry, snap: false };
+    }
+    if (!build || build.snap) return false;
+    const done = await runPy(`
+import json
+from core.session import here
+a = json.loads(ARGS)
+old = a["older"]
+small = not old or here.worth(a["facts"])
+if small:
+    here.pack(here.snapshot("previous" if old else "target", a["paths"], a["facts"], old and old["issues"]), a["into"])
+json.dumps(bool(small))
+`, { paths, facts, older: older || null, into: PACKED });
+    if (done) await keepSnap(build);
+    return done;
+  },
+
+  async builds({ project, facts }) {
+    const list = await buildsOf(project), files = filesOf(facts);
+    const { rows, stood } = await runPy(`
+import json
+from core import history
+from core.session import here
+json.dumps({"rows": history.rows(json.loads(ARGS)["entries"]), "stood": here.stood()}, ensure_ascii=False)
+`, { entries: list.map(({ entry: { findings, ...rest } }) => rest) });
+    const idOf = (x) => (x && list.find((b) => sameFiles(b.entry.files, x)) || { id: null }).id;
+    return { builds: rows.map((r, i) => ({ ...r, id: list[i].id, snap: list[i].snap })), now: idOf(files), stood: idOf(stood) };
+  },
+  async forget({ project, id }) {
+    await dropBuilds(id ? [id] : (await buildsOf(project)).map((b) => b.id));
+    return true;
+  },
+  async track({ project, text }) {
+    const list = (await buildsOf(project)).filter((b) => b.snap), files = await snapFiles(list.map((b) => b.id));
+    const name = Object.fromEntries(list.map((b) => [b.id, b.entry.when]));
+    const out = await runPy(`
+import json
+from core import history, snapshot
+from core.session import here
+a = json.loads(ARGS)
+try:
+    out = here.track(a["builds"], a["text"])
+except (history.HistoryError, snapshot.SnapshotError) as err:
+    out = {"error": str(err)}
+json.dumps(out, ensure_ascii=False)
+`, { builds: files.map((f) => ({ ...f, name: name[f.build] })), text });
+    return { ...out, builds: files.length };
   },
 
   async compare({ a, b }) {

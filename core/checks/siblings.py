@@ -9,12 +9,11 @@ import statistics
 from collections import Counter
 
 from . import Hit, NotAsked, check, static
-from .. import family
+from .. import family, limits
 from ..figures import CANDIDATES, side
 from ..fontview import glyph_label
 
-KERNED = 25          # thousandths of the em every other style must have for a missing pair to be a loss
-CLEAR = 40           # …and for the loss to be beyond doubt
+CLEAR = 40           # thousandths of the em every other style must have for the loss of a pair to be beyond doubt; from which on it is a loss, core/limits.py says
 NOTHING = 5          # what still counts as no kerning
 
 
@@ -40,7 +39,7 @@ def odd_pairs(row):
     """{style: [(kind, pair, its value, {style: value of the others})]} that the rest of the row contradicts."""
     maps = [family.kern_map(r.views[0]) for r in row]
     has = [r.views[0].cmap for r in row]
-    out = {}
+    kerned, out = limits.of(row[0].views[0], "layout.kern_family"), {}
     for pair in sorted(set().union(*maps)):
         there = [n for n, cmap in enumerate(has) if maps[n] and all(ord(c) in cmap for c in pair)]
         if len(there) < 3:
@@ -50,7 +49,7 @@ def odd_pairs(row):
             others = values[:i] + values[i + 1:]
             sign, most = 1 if others[0] > 0 else -1, max(map(abs, others))
             gap, step, inside = _jump(values, i, row.mixed)
-            if min(o * sign for o in others) >= KERNED and x * sign <= NOTHING and (row.mixed or inside and gap >= KERNED or gap > 2 * step or abs(x) > 40):
+            if min(o * sign for o in others) >= kerned and x * sign <= NOTHING and (row.mixed or inside and gap >= kerned or gap > 2 * step or abs(x) > 40):
                 kind = "lost"
             elif most >= 10 and abs(x) >= max(most + 80, 2.5 * most) and min(o * x for o in others) >= 0 and (row.mixed or inside or gap > 2 * step):
                 kind = "far"

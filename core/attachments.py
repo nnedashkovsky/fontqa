@@ -75,7 +75,7 @@ logging.getLogger("fontTools.subset").setLevel(logging.ERROR)
 
 def subset_b64(path, codepoints, keep_layout=True):
     """WOFF2 of the font cut down to `codepoints` (base64), or None when nothing is left."""
-    font = TTFont(path)
+    font = TTFont(path, recalcTimestamp=False)  # the same font gives the same report, any day
     opts = subset.Options()
     opts.layout_features = ["*"] if keep_layout else []
     opts.flavor = "woff2"
@@ -356,7 +356,7 @@ def specimen_section(views):
         if key in seen:
             continue
         seen.add(key)
-        b64 = subset_b64(v.path, cps)
+        b64 = v._memo("specimen", lambda: subset_b64(v.path, cps))
         if not b64:
             continue
         name = f"S{len(faces)}"
@@ -394,13 +394,14 @@ def default_refs(extra=()):
     return up, it
 
 
-def views_for(paths, facts=None):
+def views_for(paths, facts=None, keep=None):
+    """FontViews for the attachments; `keep` is the Memory of the run: fonts it knows are not measured again."""
     from . import inventory
     from .fontview import FontView
     facts = facts or inventory.facts_for(paths)
     inv = inventory.build([dict(f) for f in facts])
     by = {f["path"]: f for f in inv["files"]}
-    return [FontView(p, by[r]) for p, r in paths if r in by]
+    return [keep.view(p, by[r]) if keep else FontView(p, by[r]) for p, r in paths if r in by]
 
 
 def _grid_name(v):
