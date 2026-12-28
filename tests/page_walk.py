@@ -19,6 +19,9 @@ sys.path[:0] = [HERE, os.path.dirname(HERE)]
 
 import build_site  # noqa: E402
 from browser_parity import serve  # noqa: E402
+import fontkit as fk  # noqa: E402
+from test_bench import ALTS, KERNING, SWAPS  # noqa: E402
+from test_checks import W, one  # noqa: E402
 from test_report import broken_font  # noqa: E402
 
 CATCH_COPY = """() => {
@@ -95,6 +98,81 @@ def walk(page, url, font, shot):
     return bad
 
 
+def walk_bench(page, fonts, shot):
+    """The test page: from a finding to the glyphs and back, and what each view says about fonts whose tables are known."""
+    bad = []
+
+    def expect(what, value):
+        print("ok  " if value else "FAIL", what)
+        if not value:
+            bad.append(what)
+
+    view = lambda name: page.click(f"#tp-nav [data-view={name}]")
+    page.on("pageerror", lambda e: expect(f"no script error ({e})", False))
+    page.emulate_media(color_scheme="light")
+    page.click("#tab-report")
+    f = page.frame_locator("#report-frame")
+    f.locator("[data-check='outline.extrema']").first.evaluate("b => { b.closest('.issue').open = true; b.click(); }")
+    page.wait_for_selector("#gl-one .gl-big")
+    expect("a finding opens its glyphs on the test page", page.is_visible("#gl-found") and page.locator("#gl-grid .gcell").count() < 30)
+    about = page.locator("#gl-one [data-finding]").first
+    back = about.get_attribute("data-finding")
+    about.click()
+    page.wait_for_timeout(400)
+    expect("and the glyph leads back to the finding", page.is_visible("#report-frame") and
+           f.locator(".issue[open]").evaluate_all("x => x.map((d) => d.id)") == [back])
+
+    page.uncheck("#opt-auto")
+    page.set_input_files("#in-files", fonts)
+    page.wait_for_function("document.querySelectorAll('#tp-style option').length === 4", timeout=60_000)
+    # without a report there are no tabs: the test page stands on the page itself
+    expect("the test page needs no inspection", page.is_visible("#tp-wf"))
+    page.check("#tp-wf")
+    expect("the waterfall shows sizes", page.locator(".wf").count() > 9)
+    page.uncheck("#tp-wf")
+
+    view("glyphs")
+    page.select_option("#tp-style", label="Bench Sans Regular")
+    page.fill("#gl-q", "U+0041")
+    page.wait_for_function("document.querySelector('#gl-n').textContent.startsWith('1 of')")
+    page.wait_for_selector("#gl-one .gl-big[aria-label='uni0041']")
+    page.fill("#gl-q", "f")
+    page.wait_for_selector("#gl-grid [data-g='uni0066_uni0069']")
+    page.click("#gl-grid [data-g='uni0066_uni0069']")
+    page.wait_for_selector("#gl-one .gl-big[aria-label='uni0066_uni0069']")
+    expect("a ligature tells what makes it", "Made by" in page.inner_text("#gl-one") or "MADE BY" in page.inner_text("#gl-one"))
+    shot("bench-glyphs")
+
+    view("features")
+    page.fill("#tp-text", "Hfi")
+    page.click("#ft-tags [data-tag=liga]")
+    page.wait_for_selector(".ft-swaps .swap")
+    expect("a feature shows what it replaced", "uni0066 + uni0069 → uni0066_uni0069" in page.inner_text(".ft-swaps"))
+    shot("bench-features")
+
+    view("kerning")
+    page.fill("#tp-text", "AV AW To")
+    page.wait_for_function("document.querySelectorAll('.kr tbody tr').length === 3")
+    rows = page.locator(".kr tbody tr").all_inner_texts()
+    expect("kerning gives the value, the rule and the value that never applies",
+           "−80" in rows[0] and "This pair" in rows[0] and "−50 in lookup" in rows[0] and "Classes" in rows[1])
+    shot("bench-kerning")
+
+    view("variable")
+    page.wait_for_selector(".vr-inst button")
+    page.locator(".vr-inst button").last.click()
+    page.wait_for_selector(".vr-inst button.on:last-child")
+    expect("an instance is laid over the static of its name", "equally long" in page.inner_text("#vr-body"))
+    shot("bench-variable")
+    page.set_viewport_size({"width": 390, "height": 844})
+    for name in ("text", "glyphs", "features", "kerning", "variable"):
+        view(name)
+        page.wait_for_timeout(300)
+        expect(f"{name}: nothing sticks out on a phone", page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
+        shot(f"bench-phone-{name}")
+    return bad
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("browser", nargs="?", default="chromium", choices=("chromium", "webkit", "firefox"))
@@ -107,6 +185,9 @@ def main():
         site = os.path.join(tmp, "site")
         build_site.main(site)
         broken_font(tmp)
+        bench = os.path.join(tmp, "bench")
+        fonts = [one(bench, "Bench-Regular.ttf", family="Bench Sans", chars=W, extra_glyphs=ALTS, fea=KERNING + SWAPS.split("\n", 2)[2])]
+        fonts += fk.variable(bench)
         server = serve(site)
         if args.shots:
             os.makedirs(args.shots, exist_ok=True)
@@ -115,6 +196,7 @@ def main():
             page = browser.new_page(viewport={"width": 1280, "height": 900}, color_scheme="light")
             shot = lambda name: args.shots and page.screenshot(path=os.path.join(args.shots, f"{args.browser}-{name}.png"), full_page=name != "start")
             bad = walk(page, f"http://127.0.0.1:{server.server_address[1]}/web/", os.path.join(tmp, "Desktop", "Bad-Regular.ttf"), shot)
+            bad += walk_bench(page, fonts, shot)
             browser.close()
         server.shutdown()
     finally:

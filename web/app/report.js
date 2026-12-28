@@ -2,10 +2,11 @@
 
 import { $, esc, state } from "./base.js";
 import { call } from "./engine.js";
+import { showOnBench } from "./testpage.js";
 import { postTheme } from "./theme.js";
 
 /* ---------- report view: a tab of its own, as tall as the report ---------- */
-function showTab(name) {
+export function showTab(name) {
   state.tab = name;
   $("#tabs").querySelectorAll("[data-tab]").forEach((b) => {
     const on = b.dataset.tab === name;
@@ -47,10 +48,20 @@ window.addEventListener("message", (e) => {
     if (top < 0) window.scrollBy({ top });
     else if (bottom > window.innerHeight) window.scrollBy({ top: bottom - window.innerHeight });
   }
+  if (e.data.fontqa === "bench") {  // "Show on the test page"
+    const { id, check, text, file } = e.data;
+    if ([id, check, text, file].every((x) => typeof x === "string")) showOnBench({ id, check, text: text.slice(0, 20000), file });
+  }
   if (e.data.fontqa === "goto" && Number.isFinite(e.data.y)) {
     window.scrollTo({ top: f.getBoundingClientRect().top + window.scrollY + e.data.y - 12, behavior: "smooth" });
   }
 });
+
+/* a finding named on the test page: back to the report, with that finding open */
+export function openFinding(id) {
+  showTab("report");
+  $("#report-frame").contentWindow.postMessage({ fontqa: "open", id }, "*");
+}
 
 function slug(s) { return String(s || "fonts").replace(/[^A-Za-z0-9]+/g, "-").replace(/^-|-$/g, ""); }
 

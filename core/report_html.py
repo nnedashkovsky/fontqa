@@ -236,6 +236,7 @@ VALUES = {
     "metrics.use_typo": (1, "fsSelection", "hhea", "typo", "win"), "metrics.x_cap_height": (0, "x-height", "Cap height"),
 }
 VALUE_ROWS = 8
+ON_BENCH = {"vf.vs_static", "layout.kern_shadowed"}  # findings the test page shows even without a list of glyphs
 
 
 def _values(i, r):
@@ -287,11 +288,14 @@ def _issue(i, r, opened):
         label = f"{copy['count']} glyph{'s' if copy['count'] != 1 else ''}" + (f" of {copy['total']}" if copy["total"] > copy["count"] else "")
         take = (f"<button type='button' class='cp' data-text='{e(copy['text'])}' title='Text for an Edit tab: characters, and /names for glyphs without a code. "
                 f"FontLab and RoboFont read it too'>Copy for Glyphs</button><span class='muted'>{label}</span>")
+    # seen only inside the page: it opens these glyphs on the Test page
+    bench = (f"<button type='button' class='bn' hidden data-check='{e(i['check'])}' data-file='{e(files[0])}'>Show on the test page</button>"
+             if files and (copy or i["check"] in ON_BENCH) else "")
     return f"""<details class="issue a-{i['action']}" id="{e(i['id'])}" data-action="{i['action']}" data-severity="{i['severity']}" data-category="{i['category']}" data-search="{e(search)}"{' open' if opened else ''}>
 <summary><span class="no">{e(i['id'])}</span><span class="tag {i['action']}">{ACTION_LABEL[i['action']]}</span><span class="st">{e(i['summary'])}</span>{report_figures.minis(i)}<span class="fs">{e(i['files_summary'])}</span></summary>
 <div class="body">{report_figures.tiles(i)}{_values(i, r)}
 <div class="acts">{take}<button type="button" class="cp" data-text="{e(i['tracker'])}" title="{e(i['tracker'])}">Copy for a tracker</button>
-<a class="rl" target="_blank" rel="noopener" href="{RULES_URL}#{e(i['check'])}">About this rule</a></div>
+{bench}<a class="rl" target="_blank" rel="noopener" href="{RULES_URL}#{e(i['check'])}">About this rule</a></div>
 <table class="kv">
 <tr><th>Measured</th><td>{measured}</td></tr>
 <tr><th>Expected</th><td>{e(i['expected'])}</td></tr>
@@ -413,6 +417,12 @@ SCRIPT = """<script>
     document.getElementById("theme").style.display="none";
     addEventListener("message",function(e){if(e.source===parent&&e.data&&e.data.fontqa==="theme")apply(e.data.t)});
     var send=function(){parent.postMessage({fontqa:"height",h:document.body.offsetHeight},"*")};
+    addEventListener("message",function(e){if(e.source!==parent||!e.data||e.data.fontqa!=="open")return;
+      var d=document.getElementById(e.data.id);if(!d||!d.matches(".issue"))return;
+      document.querySelectorAll(".issue[open]").forEach(function(x){x.open=false});d.hidden=false;reveal(e.data.id);
+      parent.postMessage({fontqa:"goto",y:d.getBoundingClientRect().top+window.scrollY},"*");d.querySelector("summary").focus({preventScroll:true})});
+    document.querySelectorAll(".bn").forEach(function(b){b.hidden=false;b.onclick=function(){var d=b.closest(".issue"),c=d.querySelector(".cp[title^='Text for']");
+      parent.postMessage({fontqa:"bench",id:d.id,check:b.dataset.check,file:b.dataset.file,text:c?c.dataset.text:""},"*")}});
     addEventListener("load",send);if(window.ResizeObserver)new ResizeObserver(send).observe(document.body);
     document.addEventListener("click",function(e){var a=e.target.closest&&e.target.closest("a[href^='#']");if(!a)return;
       var el=document.getElementById(a.getAttribute("href").slice(1));if(!el)return;e.preventDefault();

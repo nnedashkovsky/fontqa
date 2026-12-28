@@ -84,13 +84,36 @@
   <section id="report-view" role="tabpanel" aria-labelledby="tab-report" hidden></section>
   <section id="inventory" role="tabpanel" aria-labelledby="tab-inventory"><p class="empty">No fonts yet.</p></section>
   <section id="testpage" role="tabpanel" aria-labelledby="tab-testpage" hidden>
-    <div class="fam-h" style="margin-top:26px"><span class="n">Test page</span><span class="m">every style once (a Desktop TTF/OTF where there is one) · features and axes apply live</span></div>
-    <div class="card tp-ctl">
-      <input id="tp-text" aria-label="Sample text" class="tp-text" value="Hamburgefonstiv AVATAR Toffee fi fl 1/2 0123456789 ÀÉÎõüß ąęłż ăşţ">
-      <label class="tp-size">Size <input type="range" id="tp-size" min="12" max="120" value="34"> <span id="tp-size-v">34</span></label>
-      <div class="tp-feats" id="tp-feats"></div>
+    <div class="tp-nav" id="tp-nav" role="group" aria-label="Views of the test page">
+      <button type="button" data-view="text" aria-pressed="true" class="on">Text</button>
+      <button type="button" data-view="glyphs" aria-pressed="false">Glyphs</button>
+      <button type="button" data-view="features" aria-pressed="false">Features</button>
+      <button type="button" data-view="kerning" aria-pressed="false">Kerning</button>
+      <button type="button" data-view="variable" aria-pressed="false" id="nav-variable">Variable</button>
     </div>
-    <div class="rows" id="tp-rows"></div>
+    <div class="card tp-ctl">
+      <label class="tp-pick" id="tp-pick">Style <select id="tp-style"></select></label>
+      <div class="tp-axes" id="tp-axes" hidden></div>
+      <div class="tp-line" id="tp-line">
+        <input id="tp-text" aria-label="Sample text" class="tp-text" value="Hamburgefonstiv AVATAR Toffee fi fl 1/2 0123456789 ÀÉÎõüß ąęłż ăşţ">
+        <select id="tp-sample" aria-label="Sample texts"></select>
+        <label class="tp-size">Size <input type="range" id="tp-size" min="12" max="120" value="34"> <span id="tp-size-v">34</span></label>
+      </div>
+      <p class="note" id="tp-miss" hidden></p>
+    </div>
+    <div id="bv-text">
+      <div class="tp-opts"><div class="tp-feats" id="tp-feats"></div><label><input type="checkbox" id="tp-wf"> Waterfall</label></div>
+      <div class="rows" id="tp-rows"></div>
+    </div>
+    <div id="bv-glyphs" hidden>
+      <div class="gl-find"><input id="gl-q" type="search" aria-label="Find glyphs" placeholder="Name, character, U+0416, U+0400-04FF, #123">
+        <select id="gl-set" aria-label="Which glyphs"><option value="">All glyphs</option><option value="coded">With a code</option><option value="bare">Without a code</option><option value="marks">Marks</option></select>
+        <button type="button" class="chip on" id="gl-found" title="Show all glyphs again" hidden></button><span id="gl-n" class="muted" role="status"></span></div>
+      <div class="gl-cols"><div><div id="gl-grid"></div><button type="button" class="btn" id="gl-more" hidden>Show more</button></div><div id="gl-one" class="card"></div></div>
+    </div>
+    <div id="bv-features" hidden><div class="ft-tags" id="ft-tags"></div><div id="ft-body"></div></div>
+    <div id="bv-kerning" hidden><label class="kr-only"><input type="checkbox" id="kr-only" checked> Only kerned pairs</label><div id="kr-body"></div></div>
+    <div id="bv-variable" hidden><label class="tp-pick" id="vr-pick">Laid over <select id="vr-static"></select></label><div id="vr-body"></div></div>
   </section>
 </main>
 

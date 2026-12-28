@@ -210,12 +210,12 @@ def _value(record):
         any(getattr(record, a, None) is not None for a in ("XPlaDevice", "YPlaDevice", "XAdvDevice", "YAdvDevice")),)
 
 
-def _hidden_pairs(v):
+def _hidden_pairs(v, examples=None):
     """(number of pairs, first glyphs) that an earlier subtable answers with another value than the one written later.
 
     The first answer wins: a pair list (format 1) answers for the pairs it names, a class subtable (format 2) for every
     second glyph. A pair that gets the same value earlier is kerned as drawn: exporters put such pairs into the list at
-    the start precisely because a class subtable would hide them.
+    the start precisely because a class subtable would hide them. `examples`, a list, collects some of the pairs.
     """
     order = v.font.getGlyphOrder()
     hidden, firsts = 0, set()
@@ -228,8 +228,11 @@ def _hidden_pairs(v):
         def compare(g, seconds, want):
             nonlocal hidden
             values, classes = rows[g]
-            n = sum(1 for second in seconds if listed[g].get(second, values[classes.get(second, 0)]) != want)
+            lost = [second for second in seconds if listed[g].get(second, values[classes.get(second, 0)]) != want]
+            n = len(lost)
             hidden += n
+            if examples is not None and len(examples) < 400:
+                examples.extend((g, second) for second in lost[:12])
             if n:
                 firsts.add(g)
 

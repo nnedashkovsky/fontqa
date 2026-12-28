@@ -184,12 +184,12 @@ def bold_box(pen, top=CAP):
     box(pen, top, left=30, right=570)
 
 
-def variable(folder, name="Test Var", line="App", statics=True, mutate=None, bold_shapes=None, static_bold=None):
+def variable(folder, name="Test Var", line="App", statics=True, mutate=None, bold_shapes=None, static_bold=None, feas=(None, None)):
     """A weight-axis variable font (Regular 400 … Bold 700) with its two statics in <line>/.
 
     The Bold master is drawn wider; the static Bold is the same drawing, so the
     instances match the statics. `bold_shapes` redraws glyphs of the Bold master only;
-    `static_bold` passes extra build() arguments to the static Bold.
+    `static_bold` passes extra build() arguments to the static Bold; `feas` are the feature codes of the two masters.
     """
     from fontTools import varLib
     from fontTools.designspaceLib import (AxisDescriptor, AxisLabelDescriptor, DesignSpaceDocument,
@@ -197,8 +197,8 @@ def variable(folder, name="Test Var", line="App", statics=True, mutate=None, bol
     chars = western()
     bold = {c: (lambda pen, c=c: bold_box(pen, height(c))) for c in chars if c not in BLANK}
     masters = os.path.join(folder, "_masters")
-    reg = build(os.path.join(masters, "Regular.ttf"), name + " VF", "Regular")
-    bd = build(os.path.join(masters, "Bold.ttf"), name + " VF", "Bold", shapes={**bold, **(bold_shapes or {})})
+    reg = build(os.path.join(masters, "Regular.ttf"), name + " VF", "Regular", fea=feas[0])
+    bd = build(os.path.join(masters, "Bold.ttf"), name + " VF", "Bold", shapes={**bold, **(bold_shapes or {})}, fea=feas[1])
     ds = DesignSpaceDocument()
     ds.formatVersion = "5.0"  # axis labels (STAT) are a format 5 feature
     axis = AxisDescriptor()

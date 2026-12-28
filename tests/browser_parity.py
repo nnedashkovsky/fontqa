@@ -58,6 +58,39 @@ async ([rel, level]) => {
 """
 
 
+# the test page: the same questions to core/bench.py here and there
+BENCH_TEXT = "AVATAR To 0123 A\u0301 fi \U0001f600V"
+BENCH = [("index", {}), ("features", {}), ("samples", {}), ("glyph", {"name": 0x41}), ("kerning", {"text": BENCH_TEXT}),
+         ("feature_rows", {"tag": "tnum"}), ("before_after", {"text": BENCH_TEXT, "tag": "tnum"}), ("line", {"text": BENCH_TEXT}),
+         ("outlines", {"names": [0x41, 0x56]}), ("hidden_pairs", {})]
+BENCH_IN_PAGE = """
+async ([rel, asks]) => {
+  const c = window.checker, facts = c.state.results.inventory.files.find((f) => f.path === rel), out = [];
+  for (const [fn, args] of asks) out.push(await c.call("bench", { fn, path: rel, facts, args }));
+  return JSON.stringify(out);
+}
+"""
+
+
+def bench_differences(page, paths):
+    """Answers of the test page that differ between the browser and the terminal, for every font of the set."""
+    from core import bench
+    bad = []
+    bench.reset()
+    for path, rel in paths:
+        if "Shadow" in rel:  # the two HarfBuzz versions part ways on a second glyph without a class
+            continue
+        facts = inventory.facts_for([(path, rel)])[0]
+        glyph = bench._open(path, facts).view.cmap.get  # names differ from font to font
+        asks = [(fn, {k: glyph(v) if k == "name" else [glyph(c) for c in v] if k == "names" else v for k, v in args.items()}) for fn, args in BENCH]
+        if facts.get("variation"):
+            asks += [(fn, dict(args, location={"wght": 560})) for fn, args in asks if fn in ("glyph", "kerning", "line", "outlines", "before_after")]
+        there = json.loads(page.evaluate(BENCH_IN_PAGE, [rel, asks]))
+        here = json.loads(json.dumps([bench.call(fn, path, facts, args) for fn, args in asks]))
+        bad += [f"{rel}: {fn}" for (fn, _), a, b in zip(asks, here, there) if a != b]
+    return bad
+
+
 def clean_set(folder):
     fk.family(folder)
     fk.family(folder, name="Test Serif", ext=".otf")
@@ -127,6 +160,9 @@ def main():
                     failed = True
                 print(f"{level}: a cut-off file is {'named' if 'file.readable' in found else 'NOT named'} in the browser")
             page.evaluate(RUN_IN_PAGE, [rels, "engineer", None, None])
+            bad = bench_differences(page, paths)
+            failed = failed or bool(bad)
+            print("test page:", bad if bad else f"same answers as terminal ({len(BENCH)} questions, {len(paths) - 1} fonts)")
             # the workbook is built on request, in the browser
             import base64, io
             import openpyxl

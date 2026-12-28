@@ -23,6 +23,18 @@ A dropped folder keeps its structure, so App / Desktop / Web lines of the same f
   - `proofs.html` — waterfall, spacing and kerning strings;
   - `menus.html` — how the fonts will appear in Windows (GDI, WWS) and macOS / Font Book menus, predicted from the tables, and a checklist for checking it on a real system.
 
+### Test page
+
+Works as soon as the fonts are read, before any inspection:
+
+- **Text** — every style in one text, with features, axes, sentences in the font's languages, spacing and kerning strings, a waterfall;
+- **Glyphs** — find a glyph by name, character, code or number; nodes, metrics, anchors, alternates, and the findings about it;
+- **Features** — a text with a feature off and on, and what was replaced by what;
+- **Kerning** — the value of every pair, the rule it comes from, values that never apply, the same pair in the other styles;
+- **Variable** — a place on the axes over the static font of the same name.
+
+**Show on the test page** in a finding opens the glyphs it is about.
+
 ### Levels
 
 Choose a level before the run:

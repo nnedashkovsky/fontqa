@@ -1,96 +1,147 @@
-/* The Test page. */
+/* The Test page: its toolbar, its views, and the way in from a finding of the report. */
 
-import { $, esc, state } from "./base.js";
+import { $, esc } from "./base.js";
+import { ask, bench, current, glyphNames, indexOf, nameOf, rowOf, styleRows } from "./bench.js";
+import { drawFeatures, pickFeature } from "./features.js";
+import { drawGlyphs } from "./glyphs.js";
+import { drawKerning } from "./kerning.js";
+import { drawProof, setupProof } from "./proof.js";
+import { showTab } from "./report.js";
+import { drawVariable, resetVariable } from "./variable.js";
 
-/* ---------- test page ---------- */
-/* Every style once, live: text, size, OpenType features from the fonts themselves, and for
-   variable fonts the axes and named instances. It is the "set it and look" step an outside inspection did by
-   installing the fonts; here nothing is installed, the browser draws the dropped files. */
-const TP_SKIP = new Set(["aalt", "ccmp", "locl", "mark", "mkmk", "rvrn", "init", "medi", "fina", "isol",
-  "rlig", "abvm", "blwm", "dist", "curs", "vert", "vrt2", "vkrn", "fwid", "hwid"]);
-const TP_ON = new Set(["kern", "liga", "calt", "clig"]);
-const tp = { feats: {} };
+const VIEWS = { text: drawProof, glyphs: drawGlyphs, features: drawFeatures, kerning: drawKerning, variable: drawVariable };
+const OWN_TEXT = "Hamburgefonstiv AVATAR Toffee fi fl 1/2 0123456789 ÀÉÎõüß ąęłż ăşţ";
+let samples = {};  // path -> texts the font can set
 
+/* a new set of files */
 export function renderTestPage() {
-  const inv = state.results.inventory;
-  const byPath = Object.fromEntries(state.target.map((f) => [f.path, f]));
-  // one row per style: copies in App / Desktop / Web and in TTF / WOFF / WOFF2 are the same style
-  // (paired by file name without the lineage marker, as core/checks/lineage.py does)
-  const styleKey = (p) => p.split("/").pop().replace(/\.[^.]+$/, "")
-    .replace(/(?<=[_\-\s])(a|w|d|app|web|desktop)(?=[_\-\s]|$)/gi, "").replace(/[_\-\s]+/g, "_").toLowerCase();
-  const rank = (f) => (/\.(ttf|otf)$/i.test(f.path) ? 0 : 2) + (/(^|\/)desktop\//i.test(f.path) ? 0 : 1);
-  const best = new Map();
-  for (const fam of inv.families) {
-    for (const st of fam.styles) {
-      for (const x of st.files) {
-        const f = byPath[x.path];
-        if (!f || !f.face) continue;
-        const key = styleKey(f.path) + (st.variable ? "|vf" : "");
-        const cur = best.get(key);
-        if (!cur || rank(f) < rank(cur.f)) best.set(key, { fam: fam.family, st, f, facts: inv.files.find((y) => y.path === f.path) });
-      }
-    }
-  }
-  const rows = [...best.values()].sort((a, b) =>
-    (a.st.variable - b.st.variable) || a.fam.localeCompare(b.fam) ||
-    ((a.st.weight_class || 0) - (b.st.weight_class || 0)) || (a.st.italic - b.st.italic) || a.st.subfamily.localeCompare(b.st.subfamily));
-  const feats = new Set();
-  for (const r of rows) {
-    for (const t of ["GSUB", "GPOS"]) for (const x of (((r.facts.layout || {})[t] || {}).features || [])) if (!TP_SKIP.has(x)) feats.add(x);
-  }
-  tp.feats = Object.fromEntries([...feats].sort().map((t) => [t, tp.feats[t] ?? TP_ON.has(t)]));
-  $("#tp-feats").innerHTML = Object.entries(tp.feats).map(([t, on]) =>
-    `<label class="${on ? "on" : ""}"><input type="checkbox" data-feat="${t}"${on ? " checked" : ""}>${t}</label>`).join("");
-  $("#tp-rows").innerHTML = rows.map((r, k) => {
-    const v = r.facts.variation;
-    const axes = v ? `<div class="tp-axes">` + v.axes.map((a) =>
-      `<label>${esc(a.tag)} <input type="range" aria-label="${esc(a.tag)} axis, ${esc(r.fam)}" data-row="${k}" data-axis="${esc(a.tag)}" min="${a.min}" max="${a.max}" step="any" value="${a.default}"><span>${a.default}</span></label>`).join("") +
-      `<select data-row="${k}" data-inst aria-label="Instance, ${esc(r.fam)}"><option value="">instance…</option>` + v.instances.map((i, n) =>
-        `<option value="${n}">${esc(i.name)}</option>`).join("") + `</select></div>` : "";
-    return `<div class="tp-row" data-k="${k}"${v ? ` data-vf="1"` : ""}>
-      <div class="tl"><b>${esc(r.fam)} ${esc(r.st.subfamily)}</b><span>${esc(r.f.path)}</span>${v ? "<span>variable</span>" : ""}</div>
-      ${axes}<div class="ts" style="font-family:'${r.f.face}',var(--mono)"></div></div>`;
-  }).join("");
-  tp.rows = rows;
-  $("#testpage").hidden = !rows.length;
-  applyTestPage();
+  bench.rows = styleRows();
+  bench.sent = new Set();
+  bench.index = {};
+  bench.found = null;
+  samples = {};
+  resetVariable();
+  $("#testpage").hidden = !bench.rows.length;
+  if (!bench.rows.length) return;
+  $("#tp-style").innerHTML = bench.rows.map((r) => `<option value="${esc(r.f.path)}">${esc(nameOf(r))}</option>`).join("");
+  $("#nav-variable").hidden = !bench.rows.some((r) => r.st.variable);
+  $("#tp-sample").innerHTML = `<option value="own">Sample text…</option>`;
+  setupProof();
+  choose(bench.rows[0].f.path);
+  open("text");
+  setTimeout(loadSamples, 300);  // after an automatic inspection has been asked for: the report goes first
 }
 
-function applyTestPage() {
-  const text = $("#tp-text").value;
-  const size = $("#tp-size").value;
-  $("#tp-size-v").textContent = size;
-  const ffs = Object.entries(tp.feats).map(([t, on]) => `"${t}" ${on ? 1 : 0}`).join(", ");
-  document.querySelectorAll("#tp-rows .tp-row").forEach((row) => {
-    const ts = row.querySelector(".ts");
-    ts.textContent = text;
-    ts.style.fontSize = size + "px";
-    ts.style.fontFeatureSettings = ffs;
-    if (row.dataset.vf) {
-      const vals = [...row.querySelectorAll("input[data-axis]")].map((i) => {
-        i.nextElementSibling.textContent = (+i.value).toFixed(i.value % 1 ? 1 : 0);
-        return `"${i.dataset.axis}" ${i.value}`;
-      });
-      ts.style.fontVariationSettings = vals.join(", ");
-    }
+function choose(path) {
+  bench.path = path;
+  $("#tp-style").value = path;
+  const v = current().facts.variation;
+  bench.loc = v ? Object.fromEntries(v.axes.map((a) => [a.tag, a.default])) : {};
+  $("#tp-axes").innerHTML = v ? v.axes.map((a) =>
+    `<label>${esc(a.name || a.tag)} <input type="range" data-axis="${esc(a.tag)}" aria-label="${esc(a.name || a.tag)}" min="${a.min}" max="${a.max}" step="any" value="${a.default}"><span>${a.default}</span></label>`).join("") +
+    `<select id="tp-inst" aria-label="Instance"><option value="">instance…</option>${v.instances.map((i, n) => `<option value="${n}">${esc(i.name)}</option>`).join("")}</select>` : "";
+}
+function moveTo(loc) {
+  Object.assign(bench.loc, loc);
+  document.querySelectorAll("#tp-axes [data-axis]").forEach((i) => {
+    i.value = bench.loc[i.dataset.axis];
+    i.nextElementSibling.textContent = Math.round(bench.loc[i.dataset.axis] * 10) / 10;
   });
 }
-$("#tp-text").oninput = applyTestPage;
-$("#tp-size").oninput = applyTestPage;
-$("#tp-feats").addEventListener("change", (e) => {
-  const t = e.target.dataset.feat;
-  if (!t) return;
-  tp.feats[t] = e.target.checked;
-  e.target.parentElement.classList.toggle("on", e.target.checked);
-  applyTestPage();
-});
-$("#tp-rows").addEventListener("input", (e) => { if (e.target.dataset.axis) applyTestPage(); });
-$("#tp-rows").addEventListener("change", (e) => {
-  if (!("inst" in e.target.dataset) || e.target.value === "") return;
-  const r = tp.rows[+e.target.dataset.row];
-  const inst = r.facts.variation.instances[+e.target.value];
-  e.target.closest(".tp-row").querySelectorAll("input[data-axis]").forEach((i) => {
-    if (i.dataset.axis in inst.coordinates) i.value = inst.coordinates[i.dataset.axis];
+
+function open(view) {
+  bench.view = view;
+  $("#tp-nav").querySelectorAll("[data-view]").forEach((b) => {
+    b.classList.toggle("on", b.dataset.view === view);
+    b.setAttribute("aria-pressed", b.dataset.view === view);
   });
-  applyTestPage();
+  if (view === "variable" && !current().st.variable) choose(bench.rows.find((r) => r.st.variable).f.path);
+  for (const name of Object.keys(VIEWS)) $("#bv-" + name).hidden = name !== view;
+  // Text shows every style at once and has axes of its own in each row
+  $("#tp-pick").hidden = view === "text";
+  $("#tp-axes").hidden = view === "text" || !current().st.variable;
+  $("#tp-line").hidden = view === "glyphs";
+  redraw();
+}
+function redraw() {
+  missing();
+  VIEWS[bench.view]();
+}
+/* the browser fills a gap with another font, which looks like a letter of this one: say so */
+async function missing() {
+  $("#tp-miss").hidden = true;
+  if (bench.view === "text" || bench.view === "glyphs") return;
+  const path = bench.path, text = $("#tp-text").value, ix = await indexOf().catch(() => null);
+  if (!ix || path !== bench.path) return;
+  const gone = [...new Set(text)].filter((c) => c.trim() && !ix.byChar.has(c.codePointAt(0)));
+  $("#tp-miss").hidden = !gone.length;
+  $("#tp-miss").textContent = `Not in this font, drawn by another one: ${gone.join(" ")}`;
+}
+let timer = 0;
+function soon(ms = 250) {
+  clearTimeout(timer);
+  if (bench.view === "text") return redraw();
+  timer = setTimeout(redraw, ms);
+}
+
+async function loadSamples() {
+  const path = bench.path;
+  if (!path || samples[path]) return fillSamples();
+  try { samples[path] = await ask("samples"); } catch (err) { samples[path] = []; }
+  if (path === bench.path) fillSamples();
+}
+function fillSamples() {
+  const groups = new Map();
+  (samples[bench.path] || []).forEach((s, n) => groups.set(s.group, [...(groups.get(s.group) || []), `<option value="${n}">${esc(s.name)}</option>`]));
+  $("#tp-sample").innerHTML = `<option value="own">Sample text…</option>` + [...groups].map(([g, o]) => `<optgroup label="${esc(g)}">${o.join("")}</optgroup>`).join("");
+}
+
+/* ---------- from a finding of the report ---------- */
+const FEATURE_OF = { "glyphs.tabular": "tnum", "layout.aalt": "aalt" };
+export async function showOnBench({ id, check, text, file }) {
+  const row = rowOf(file) || bench.rows[0];
+  if (!row) return;
+  showTab("testpage");
+  if (row.f.path !== bench.path) choose(row.f.path);
+  loadSamples();
+  $("#testpage").scrollIntoView({ block: "start" });
+  if (check === "layout.kern_shadowed") {
+    const pairs = await ask("hidden_pairs");
+    if (pairs.text) setText(pairs.text);
+    return open("kerning");
+  }
+  if (check === "vf.vs_static" && bench.rows.some((r) => r.st.variable)) {
+    if (/[^/\s]/.test(text)) setText(text.replace(/\/\S+ ?/g, "").slice(0, 80) || OWN_TEXT);
+    return open("variable");
+  }
+  if (FEATURE_OF[check]) { pickFeature(FEATURE_OF[check]); if (check === "glyphs.tabular") setText("0123456789"); return open("features"); }
+  $("#gl-q").value = "";
+  $("#gl-set").value = "";
+  bench.found = { id, names: glyphNames(text, await indexOf()) };
+  open("glyphs");
+}
+function setText(s, lang = "") { $("#tp-text").value = s; bench.lang = lang; }
+
+/* ---------- the toolbar ---------- */
+$("#tp-nav").addEventListener("click", (e) => { const b = e.target.closest("[data-view]"); if (b) open(b.dataset.view); });
+$("#tp-style").onchange = () => { bench.found = null; choose($("#tp-style").value); open(bench.view === "variable" && !current().st.variable ? "text" : bench.view); loadSamples(); };
+$("#tp-sample").onchange = () => {
+  const s = (samples[bench.path] || [])[+$("#tp-sample").value];
+  if (s) setText(s.text, s.lang); else setText(OWN_TEXT);
+  redraw();
+};
+$("#tp-text").oninput = () => { $("#tp-sample").value = "own"; soon(); };
+$("#tp-size").oninput = () => { $("#tp-size-v").textContent = $("#tp-size").value; soon(); };
+$("#tp-axes").addEventListener("input", (e) => { if (e.target.dataset.axis) { $("#tp-inst").value = ""; moveTo({ [e.target.dataset.axis]: +e.target.value }); soon(120); } });
+$("#tp-axes").addEventListener("change", (e) => {
+  if (e.target.id !== "tp-inst" || e.target.value === "") return;
+  moveTo(current().facts.variation.instances[+e.target.value].coordinates);
+  redraw();
+});
+$("#bv-variable").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-inst]");
+  if (!b) return;
+  $("#tp-inst").value = b.dataset.inst;
+  moveTo(current().facts.variation.instances[+b.dataset.inst].coordinates);
+  redraw();
 });

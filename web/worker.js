@@ -175,8 +175,10 @@ const commands = {
     shas.forEach((s, i) => { if (hits[keys[i]]) cached[s] = hits[keys[i]]; });
     const inv = await runPy(`
 import json
-from core import inventory
+from core import bench, inventory
 a = json.loads(ARGS)
+if a["role"] == "target":
+    bench.reset()
 paths = [(f"/in/{a['role']}/{p}", p) for p in a["paths"]]
 facts = inventory.facts_for(paths, a["cached"], progress=lambda n, t, p: progress_js(n, t, p))
 json.dumps(inventory.build(facts, role=a["role"]), ensure_ascii=False, sort_keys=True)
@@ -352,6 +354,18 @@ json.dumps({"xlsx": base64.b64encode(render(json.loads(ARGS)["issues"])).decode(
 `, { issues });
   },
 
+  // the test page: what the font does with a text and why (core/bench.py); facts come once per file
+  async bench({ fn, path, facts, args }) {
+    return runPy(`
+import json
+from core import hbshim
+hbshim.install()
+from core import bench
+a = json.loads(ARGS)
+json.dumps(bench.call(a["fn"], f"/in/target/{a['path']}", a["facts"], a["args"]), ensure_ascii=False)
+`, { fn, path, facts: facts || null, args: args || {} });
+  },
+
   async compare({ a, b }) {
     return runPy(`
 import json
@@ -364,15 +378,19 @@ json.dumps(compare(x["a"], x["b"]), ensure_ascii=False)
 
 const ready = boot();
 
-self.onmessage = async (e) => {
+/* One command at a time, in the order asked. Commands wait here and there (cache, packages), and the test page asks
+   while an inspection runs: a new set of files must not replace the old one in the middle of an answer. */
+let line = ready.catch(() => {});
+self.onmessage = (e) => {
   const { id, cmd, ...args } = e.data;
-  try {
-    await ready;
-    const result = await commands[cmd](args);
-    post({ id, ok: true, result });
-  } catch (err) {
-    post({ id, ok: false, error: String(err && err.message || err) });
-  }
+  line = line.then(async () => {
+    try {
+      await ready;
+      post({ id, ok: true, result: await commands[cmd](args) });
+    } catch (err) {
+      post({ id, ok: false, error: String(err && err.message || err) });
+    }
+  });
 };
 
 ready.catch((err) => post({ type: "fatal", error: String(err && err.message || err) }));

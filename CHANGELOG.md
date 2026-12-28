@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.14.0 — 2026-12-28
+
+A bench. The Test page no longer only draws a text; it says what the font did with it, and why.
+
+- **Kerning.** Every pair of a text with the value that is applied, the rule it comes from (this pair or two classes, with their members; lookup and subtable), the values for the same pair that never apply, and the same pair in the other styles of the family or in the instances of a variable font.
+- **Features.** A text with a feature off and on, each replacement glyph by glyph, everything the feature holds, and a text it works on when yours does not show it.
+- **Glyphs.** Every glyph, encoded or not; search by name, character, code, range or glyph number. One glyph large with nodes and handles, metric lines, sidebearings, anchors, what it is built from, what it becomes and what makes it.
+- **Variable.** Sliders and instances for every view; a place on the axes laid over the static font of the same name, with the difference in advances.
+- **Text.** Sentences in the languages the font supports, alphabets, HOH and non strings, kerning and figure strings, a waterfall of sizes.
+- **From a finding to the glyph and back.** "Show on the test page" opens the glyphs, the pairs or the feature a finding is about; a glyph lists the findings about it.
+- The Test page works before an inspection is run. Characters missing in the font are named, since a browser quietly draws them with another one.
+- `core/bench.py` answers these questions, `core/samples.py` holds the texts. The sentences are checked against the CLDR alphabet of each language.
+- The page asks the engine one question at a time, in order, so a new set of files never replaces the old one in the middle of an answer.
+- Tests: `tests/test_bench.py`; `tests/browser_parity.py` compares the answers of the bench too, `tests/page_walk.py` walks through all its views. No check has changed.
+
 ## 0.13.0 — 2026-12-28
 
 A report that shows. The answer comes first, and a finding is drawn on the glyph.
