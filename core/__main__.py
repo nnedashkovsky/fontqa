@@ -151,6 +151,7 @@ def main(argv=None):
             refs = [(os.path.splitext(os.path.basename(r))[0], os.path.abspath(r)) for r in args.ref]
             write_reports(result, args.out, paths, refs, attachments=not args.no_attachments)
         s = result["summary"]
+        print(" ".join([s["verdict"]["title"] + ".", *s["verdict"]["limits"]]))
         print("; ".join(f"{t['title']}: fix {t['fix']}, confirm {t['confirm']}, harmless {t['ok']}" for t in s["by_track"].values()))
         print(f"{s['issues']} issues, {s['symptoms']} predicted symptoms, "
               f"{len(result['errors'])} check errors → {args.out}")

@@ -14,6 +14,7 @@ import re
 from collections import Counter, defaultdict
 
 from . import Hit, check, sfnt
+from ..figures import CANDIDATES, place
 from ..fontview import glyph_label
 
 SCRIPT_TAGS = {"Latn": "latn", "Cyrl": "cyrl", "Grek": "grek", "Arab": "arab", "Hebr": "hebr",
@@ -150,6 +151,8 @@ def unreachable(v):
     working = {_suffix(g) for g in reached} - {None}
     count = Counter(_suffix(g) for g in left)
     forgotten, partial, spare = [], [], []
+    names = lambda found: [g.split(" → ")[0] for g in found]
+    shown = lambda found: {"names": names(found), "places": [place(g) for g in names(found)[:CANDIDATES]]}
     for g in left:
         suffix = _suffix(g)
         if suffix is None:
@@ -157,13 +160,13 @@ def unreachable(v):
         else:  # .alt promises no particular feature, and one stray glyph is a leftover rather than a forgotten feature
             (partial if suffix in working or suffix == "alt" or count[suffix] < 2 else forgotten).append(f"{g} → {_feature_of(suffix)}?")
     if forgotten:
-        yield Hit(key="a feature is missing", measured=f"{len(forgotten)} glyphs", expected="0", glyphs=forgotten,
+        yield Hit(key="a feature is missing", measured=f"{len(forgotten)} glyphs", expected="0", glyphs=forgotten, **shown(forgotten),
                   summary=f"{len(forgotten)} alternate{'s' if len(forgotten) != 1 else ''} cannot be typed: no feature uses their suffix")
     if partial:
-        yield Hit(key="glyphs left out of their feature", measured=f"{len(partial)} glyphs", expected="0", glyphs=partial, action="confirm",
+        yield Hit(key="glyphs left out of their feature", measured=f"{len(partial)} glyphs", expected="0", glyphs=partial, action="confirm", **shown(partial),
                   severity="low", summary=f"{len(partial)} alternate{'s' if len(partial) != 1 else ''} cannot be typed: left out of the feature, or left over")
     if spare:
-        yield Hit(key="glyphs nothing uses", measured=f"{len(spare)} glyphs", expected="0", glyphs=spare, action="ok", severity="low",
+        yield Hit(key="glyphs nothing uses", measured=f"{len(spare)} glyphs", expected="0", glyphs=spare, action="ok", severity="low", **shown(spare),
                   summary=f"{len(spare)} glyph{'s' if len(spare) != 1 else ''} that no character, feature or component uses")
 
 
@@ -195,7 +198,7 @@ def kern_shadowed(v):
     hidden, firsts = _hidden_pairs(v)
     if hidden:
         yield Hit(key="kerning pairs hidden by earlier subtables", measured=f"{hidden} pairs after {len(firsts)} first glyphs",
-                  expected="0", glyphs=[glyph_label(v, g) for g in sorted(firsts)],
+                  expected="0", glyphs=[glyph_label(v, g) for g in sorted(firsts)], names=sorted(firsts),
                   summary=f"{hidden} kerning pair{'s' if hidden != 1 else ''} never apply (first glyphs covered by an earlier subtable)")
 
 
@@ -313,7 +316,8 @@ def aalt(v):
     missing = sorted(others - in_aalt)
     if missing:
         yield Hit(key="substitutions missing from aalt", measured=f"{len(missing)} pairs", expected="0",
-                  glyphs=[f"{glyph_label(v, a)} → {glyph_label(v, b)}" for a, b in missing],
+                  glyphs=[f"{glyph_label(v, a)} → {glyph_label(v, b)}" for a, b in missing], names=[b for _, b in missing],
+                  places=[place(b, note=f"alternate of {glyph_label(v, a)}") for a, b in missing[:CANDIDATES]],
                   summary=f"{len(missing)} substitutions of other features are not offered by aalt")
 
 

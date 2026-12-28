@@ -30,6 +30,14 @@ jobs:
       # the page in headless Chromium reports what the terminal reports
       - run: python -m playwright install --with-deps chromium
       - run: python tests/browser_parity.py
+      # a visitor's way through the page; the pictures show what a change did to the look
+      - run: python tests/page_walk.py --shots shots
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: page
+          path: shots
+          if-no-files-found: ignore
 
   # The page in the engines of Safari and Firefox. Reported, not required: the deployment does not wait for it.
   other-browsers:
@@ -48,6 +56,21 @@ jobs:
       - run: pip install -r requirements-dev.txt
       - run: python -m playwright install --with-deps ${{ matrix.browser }}
       - run: python tests/browser_parity.py ${{ matrix.browser }}
+      - run: python tests/page_walk.py ${{ matrix.browser }}
+
+  # How long the page takes. Reported, not required: a shared runner is not a stopwatch, the limits catch a slip of several times.
+  speed:
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - run: pip install -r requirements-dev.txt
+      - run: python -m playwright install --with-deps chromium
+      - run: python tests/perf.py --limits
 
   build:
     needs: test

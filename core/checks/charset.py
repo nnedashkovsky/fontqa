@@ -13,6 +13,7 @@ import unicodedata
 from collections import Counter, defaultdict
 
 from . import Hit, check, families, files_of, sfnt, static
+from ..figures import CANDIDATES, place, row
 from ..fontview import glyph_label, is_blank_codepoint
 
 EVERYDAY_MARKS = {0x300, 0x301, 0x302, 0x303, 0x304, 0x306, 0x307, 0x308, 0x309, 0x30A, 0x30B, 0x30C, 0x31B, 0x323, 0x326, 0x327, 0x328}
@@ -55,7 +56,7 @@ def family_same(group):
         yield Hit(key=f"{len(ms)} codepoints missing in some styles", files=files_of(vs),
                   measured=f"{len(ms)} codepoints the other styles have", expected="same set",
                   glyphs=[cp_label(c) for c in ms[:60]] + (["…"] if len(ms) > 60 else []),
-                  summary=f"{len(vs)} styles lack {len(ms)} codepoints present elsewhere in the family")
+                  summary=f"{len(vs)} style{'s lack' if len(vs) != 1 else ' lacks'} {len(ms)} character{'s' if len(ms) != 1 else ''} the rest of the family has")
 
 
 def _latin_text(v):
@@ -138,7 +139,7 @@ def languages_almost(v):
        fix="Draw the glyph or remove its Unicode value.", severity="high",
        symptoms=("All applications: typed characters disappear; nothing is printed and no fallback font is used",))
 def empty_mapped(v):
-    empty = []
+    empty, names = [], []
     seen = set()
     for cp, name in sorted(v.cmap.items()):
         if name in seen or is_blank_codepoint(cp):
@@ -146,9 +147,10 @@ def empty_mapped(v):
         seen.add(name)
         if v.bounds(name) is None:
             empty.append(glyph_label(v, name))
+            names.append(name)
     if empty:
         yield Hit(key="encoded glyphs without outline", measured=f"{len(empty)} glyphs", expected="outlines",
-                  glyphs=empty, summary=f"{len(empty)} encoded glyphs have no outline")
+                  glyphs=empty, names=names, summary=f"{len(empty)} encoded glyphs have no outline")
 
 
 @check(id="glyphs.spaces", category="C", scope="file", applies=sfnt,
@@ -162,7 +164,7 @@ def empty_mapped(v):
 def spaces(v):
     w, cmap = v.widths, v.cmap
     if 0x20 in cmap and 0xA0 in cmap and w[cmap[0x20]] != w[cmap[0xA0]]:
-        yield Hit(key="no-break space ≠ space", measured=f"space {w[cmap[0x20]]}, nbspace {w[cmap[0xA0]]}",
+        yield Hit(places=[row([cmap[0x20], cmap[0xA0]], odd=[cmap[0xA0]])], names=[cmap[0xA0]], key="no-break space ≠ space", measured=f"space {w[cmap[0x20]]}, nbspace {w[cmap[0xA0]]}",
                   expected="equal", summary=f"space {w[cmap[0x20]]} vs no-break space {w[cmap[0xA0]]}")
     wide = [f"{cp_label(cp)} {w[cmap[cp]]}" for cp in (0x200B, 0x200C, 0x200D, 0x2060, 0xFEFF)
             if cp in cmap and w[cmap[cp]] != 0]
@@ -174,7 +176,7 @@ def spaces(v):
         from .layout import feature_single_map
         zero = feature_single_map(v.font, "tnum").get(cmap[0x30], cmap[0x30])
         if w[cmap[0x2007]] != w[zero]:
-            yield Hit(key="figure space ≠ tabular zero", measured=f"figure space {w[cmap[0x2007]]}, {zero} {w[zero]}",
+            yield Hit(places=[row([zero, cmap[0x2007]], odd=[cmap[0x2007]])], names=[cmap[0x2007]], key="figure space ≠ tabular zero", measured=f"figure space {w[cmap[0x2007]]}, {zero} {w[zero]}",
                       expected=str(w[zero]), summary=f"figure space {w[cmap[0x2007]]} is not as wide as the tabular zero ({w[zero]})",
                       severity="low", action="confirm")
 
@@ -212,7 +214,8 @@ def mark_widths(v):
             or not any(marks[g] in EVERYDAY_MARKS for g in wide)
         yield Hit(action="confirm" if slight else None, severity="low" if slight else None,
                   key="marks with width", measured=f"{len(wide)} marks", expected="width 0",
-                  glyphs=[f"{label(g)} {w[g]}" for g in wide],
+                  glyphs=[f"{label(g)} {w[g]}" for g in wide], names=wide,
+                  places=[place(g, {"adv": w[g]}, note=f"width {w[g]}") for g in sorted(wide, key=lambda g: (marks[g] not in EVERYDAY_MARKS, marks[g] or 0x110000, g))[:CANDIDATES]],
                   summary=f"{len(wide)} combining marks have a non-zero width")
 
 
@@ -232,7 +235,8 @@ def tabular(v):
     widths = Counter(v.widths[g] for g in outs)
     if len(widths) > 1:
         yield Hit(key="tnum figures differ in width", measured=", ".join(f"{w}×{n}" for w, n in widths.items()),
-                  expected="one width", glyphs=[f"{g} {v.widths[g]}" for g in outs],
+                  expected="one width", glyphs=[f"{g} {v.widths[g]}" for g in outs], names=outs,
+                  places=[row(outs, odd=[g for g in outs if v.widths[g] != widths.most_common(1)[0][0]])],
                   summary="figures produced by tnum have different widths")
 
 
@@ -257,7 +261,7 @@ def _near_equal(group):
     if len(group) < 3:
         return
     common_names = set.intersection(*(set(v.widths) for v in group))
-    odd_files, glyphs = set(), []
+    odd_files, glyphs, names, places = set(), [], [], []
     for name in sorted(common_names):
         vals = Counter(v.widths[name] for v in group)
         if len(vals) == 1 or max(vals) - min(vals) > 2:
@@ -269,12 +273,16 @@ def _near_equal(group):
             continue
         bad = [v for v in group if v.widths[name] != top]
         odd_files.update(v.rel for v in bad)
+        names.append(name)
+        if len(places) < CANDIDATES:
+            places.append(place(name, {"adv": bad[0].widths[name]}, file=bad[0].rel,
+                                note=f"{bad[0].widths[name]} in {_style_label(bad[0])}, {top} in {n} other style{'s' if n != 1 else ''}"))
         glyphs.append(f"{glyph_label(group[0], name)}: {top} in {n}, " +
                       ", ".join(f"{v.widths[name]} in {_style_label(v)}" for v in bad[:8]) +
                       (f" … ({len(bad)} styles)" if len(bad) > 8 else ""))
     if glyphs:
         yield Hit(key="widths off by 1–2 units", files=sorted(odd_files), measured=f"{len(glyphs)} glyphs",
-                  expected="the common width", glyphs=glyphs,
+                  expected="the common width", glyphs=glyphs, names=names, places=places,
                   summary=f"{len(glyphs)} glyphs are 1–2 units off the width they have in the other styles")
 
 
@@ -319,7 +327,7 @@ def _same_drawing(a, b, tol=1.0):
        severity="low", action="confirm")
 def canonical_twins(v):
     cmap, width = v.cmap, v.widths
-    differ = []
+    differ, names, places = [], [], []
     for cp in sorted(cmap):
         twin = _twin_of(cp)
         if twin is None or twin not in cmap or is_blank_codepoint(cp):
@@ -333,10 +341,13 @@ def canonical_twins(v):
         if not _same_drawing(_drawing(v, a), _drawing(v, b)):
             reasons.append("another outline")
         if reasons:
+            names += [a, b]
+            if len(places) < CANDIDATES:
+                places.append(place(a, twin=b, note=", ".join(reasons)))
             differ.append(f"{glyph_label(v, a)} against {glyph_label(v, b)}: {', '.join(reasons)}")
     if differ:
         yield Hit(key="twins differ from their equivalent", measured=f"{len(differ)} characters", expected="the same drawing",
-                  glyphs=differ, summary=f"{len(differ)} characters are drawn differently from the character they normalize to")
+                  glyphs=differ, names=names, places=places, summary=f"{len(differ)} characters are drawn differently from the character they normalize to")
 
 
 NEARLY = 0.01  # a set is nearly complete when at most 1 % of it is missing

@@ -670,7 +670,7 @@ def test_run_tells_its_stages(tmp_path):
     paths = inventory.collect([str(tmp_path)])
     seen = []
     run(paths, ots={rel: "ok" for _, rel in paths}, stage=seen.append)
-    assert seen == ["family and package checks", "collecting findings", "menu simulation", "character sets and languages"]
+    assert seen == ["family and package checks", "collecting findings", "drawing the findings", "menu simulation", "character sets and languages"]
     seen.clear()
     run(paths, level="designer", ots={rel: "ok" for _, rel in paths}, stage=seen.append)
     assert "menu simulation" not in seen and seen[-1] == "character sets and languages"

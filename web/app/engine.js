@@ -1,0 +1,57 @@
+/* The worker with the Python core: calls to it, what it says while it works. */
+
+import { $, state } from "./base.js";
+
+/* ---------- worker ---------- */
+const worker = new Worker(new URL("../worker.js", import.meta.url));
+let seq = 0;
+const pending = new Map();
+let markReady;
+export const engineReady = new Promise((r) => (markReady = r));
+
+worker.onmessage = (e) => {
+  const m = e.data;
+  if (m.type === "status") return engine(m.text + "…");
+  if (m.type === "progress") return progress(m.n + 1, m.total, m.path);
+  if (m.type === "stage") { state.stage = m.text; $("#insp-state").textContent = "running · " + m.text; return; }
+  if (m.type === "fatal") return engine("Engine failed: " + m.error, true);
+  if (m.type === "ready") {
+    state.env = m.env;
+    state.readyLine = `<b>ready</b> · core ${m.env.core} · Pyodide ${m.env.pyodide} · Python ${m.env.python} · fontTools ${m.env.fontTools} · HarfBuzz ${m.env.harfbuzz} · started in ${(m.env.boot_ms / 1000).toFixed(1)} s`;
+    engine(state.readyLine, false, true);
+    markReady();
+    return;
+  }
+  const p = pending.get(m.id);
+  if (!p) return;
+  pending.delete(m.id);
+  if (!pending.size) engine(state.readyLine, false, true);
+  m.ok ? p.resolve(m.result) : p.reject(new Error(m.error));
+};
+export function call(cmd, args) {
+  return new Promise((resolve, reject) => {
+    const id = ++seq;
+    pending.set(id, { resolve, reject });
+    worker.postMessage({ id, cmd, ...args });
+  });
+}
+export function engine(text, err, html) {
+  const el = $("#engine");
+  el.classList.toggle("err", !!err);
+  if (html) el.innerHTML = text; else el.textContent = text;
+}
+// the files done so far, the time left (estimated once a tenth is done) and the share in the tab title
+export function progress(n, total, path) {
+  const el = $("#progress");
+  if (!total) { el.hidden = true; document.title = "Font QA"; return; }
+  el.hidden = n >= total;
+  el.querySelector("i").style.width = (100 * n / total) + "%";
+  el.querySelector(".bar").setAttribute("aria-valuenow", Math.round(100 * n / total));
+  let eta = "";
+  if (state.runStart && n / total >= 0.1 && n < total) {
+    const left = Math.round(((performance.now() - state.runStart) / 1000) * (total - n) / n);
+    if (left >= 3) eta = ` · about ${left >= 90 ? Math.round(left / 60) + " min" : left + " s"} left`;
+  }
+  el.querySelector("span").textContent = `${n} / ${total}${eta} · ${path || ""}`;
+  document.title = n >= total ? "Font QA" : `Font QA · ${Math.round(100 * n / total)} %`;
+}

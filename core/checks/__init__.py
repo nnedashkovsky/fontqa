@@ -45,6 +45,8 @@ class Hit:
     action: Optional[str] = None
     severity: Optional[str] = None
     judgment: Optional[str] = None
+    places: list = field(default_factory=list)   # where on the glyph, worst first: figures.place(…), figures.row(…)
+    names: list = field(default_factory=list)    # every glyph concerned, by its name in the font: the text to paste into Glyphs
 
 
 @dataclass

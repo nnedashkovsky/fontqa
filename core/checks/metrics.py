@@ -13,6 +13,7 @@ from collections import defaultdict
 from fontTools.ttLib.tables.O_S_2f_2 import intersectUnicodeRanges
 
 from . import Hit, check, files_of, installable, static
+from ..figures import CANDIDATES, place
 from ..fontview import glyph_label
 from .names import WEIGHT_WORDS, WIDTH_WORDS, style_words
 
@@ -110,7 +111,7 @@ def family_vertical(group):
         yield Hit(key="stored values differ without moving the line", files=files_of(group),
                   measured="; ".join(f"{k}: {', '.join(str(x) for x in sorted(vs, key=str)[:4])}" for k, vs in differ.items()),
                   expected="one value for the family", action="ok", severity="low",
-                  summary=f"{', '.join(differ)} differ within the family, the line stays the same")
+                  summary=f"{', '.join(differ)}: not the same in every style, the line does not move")
 
 
 def _mac_line(v):
@@ -152,7 +153,7 @@ def win_clipping(v):
     for cp, name in sorted(v.cmap.items()):
         if unicodedata.category(chr(cp))[0] != "L":
             continue
-        low, high = _vertical_extent(v, name)
+        low, high = _vertical_extent(v, name, asc, desc)
         over = max(high - asc, -desc - low)
         if over > 0:
             cut.append((over, cp, name))
@@ -166,9 +167,20 @@ def win_clipping(v):
     cut.sort(reverse=True)
     serious = worst > 0.02 * m["upm"]
     yield Hit(key="letters exceed win metrics", measured=f"win {asc}/{desc}; {len(cut)} letters reach past it, by up to {round(cut[0][0])}",
-              expected=expected, glyphs=[f"{glyph_label(v, name)} by {round(over)}" for over, cp, name in cut],
+              expected=expected, glyphs=[f"{glyph_label(v, name)} by {round(over)}" for over, cp, name in cut], names=[name for _, _, name in cut],
+              # the letters everyone types first: they decide how serious it is
+              places=[place(name, *_win_lines(v, name, asc, desc), note=f"cut by {round(over)}")
+                      for over, cp, name in sorted(cut, key=lambda c: (c[1] not in everyday, -c[0], c[1]))[:CANDIDATES]],
               action=None if serious else "confirm", severity=None if serious else "low",
               summary=f"{len(cut)} letter{'s' if len(cut) != 1 else ''} reach past the win metrics" + ("" if serious else ", common ones by a hair at most"))
+
+
+def _win_lines(v, name, asc, desc):
+    low, high = _vertical_extent(v, name, asc, desc)
+    if high > asc:
+        yield {"y": asc, "name": f"usWinAscent {asc}", "cut": 1}
+    if low < -desc:
+        yield {"y": -desc, "name": f"usWinDescent {desc}", "cut": -1}
 
 
 def _everyday_letters():
@@ -177,10 +189,13 @@ def _everyday_letters():
     return frozenset().union(*(cps for name, cps in charsets().items() if any(f"(cp125{n})" in name for n in (0, 1, 2, 3, 4, 7))))
 
 
-def _vertical_extent(v, name):
-    if v.facts.get("outline") == "glyf":  # the glyph header has it: no need to draw thousands of ideographs
+def _vertical_extent(v, name, asc, desc):
+    if v.facts.get("outline") == "glyf":  # inside by the glyph header: no need to draw thousands of ideographs
         g = v.font["glyf"][name]
-        return (getattr(g, "yMin", 0) or 0, getattr(g, "yMax", 0) or 0) if g.numberOfContours else (0, 0)
+        low, high = (getattr(g, "yMin", 0) or 0, getattr(g, "yMax", 0) or 0) if g.numberOfContours else (0, 0)
+        if high <= asc and low >= -desc:
+            return low, high
+        # the header counts curve handles too: a letter without a node at its top looks taller than it is drawn
     b = v.bounds(name)
     return (b[1], b[3]) if b else (0, 0)
 
@@ -243,7 +258,8 @@ def x_cap_height(v):
             continue
         b = v.bounds(name)
         if b and abs(b[3] - stated) > tol:
-            yield Hit(key=f"{label} ≠ drawn", measured=f"OS/2 {stated}, drawn {round(b[3])}", expected=str(round(b[3])),
+            yield Hit(places=[place(name, {"y": stated, "name": f"{label} in OS/2: {stated}"}, note=f"drawn {round(b[3])}")], names=[name],
+                      key=f"{label} ≠ drawn", measured=f"OS/2 {stated}, drawn {round(b[3])}", expected=str(round(b[3])),
                       summary=f"OS/2 {label} {stated}, glyph {chr(cp)} reaches {round(b[3])}")
 
 

@@ -15,6 +15,7 @@ import math
 from fontTools.pens.basePen import decomposeQuadraticSegment
 
 from . import Hit, check, sfnt
+from ..figures import CANDIDATES, contour_path, place
 from ..fontview import glyph_label
 
 
@@ -101,6 +102,49 @@ def _extremum_overshoot(kind, pts):
     return worst
 
 
+def _extrema_marks(contours, tol):
+    """Where the curves leave the range of their end nodes: the extreme point, and the line it should not cross."""
+    marks = []
+    for kind, pts in (s for c in contours for s in _segments(c) if s[0] != "line"):
+        for axis in (0, 1):
+            vals = [p[axis] for p in pts]
+            lo, hi = min(vals[0], vals[-1]), max(vals[0], vals[-1])
+            if kind == "cubic":
+                p0, p1, p2, p3 = vals
+                a, b, c = p3 - 3 * p2 + 3 * p1 - p0, 2 * (p2 - 2 * p1 + p0), p1 - p0
+                if abs(a) < 1e-9:
+                    ts = [-c / b] if abs(b) > 1e-9 else []
+                else:
+                    d = b * b - 4 * a * c
+                    ts = [(-b + d ** 0.5) / (2 * a), (-b - d ** 0.5) / (2 * a)] if d >= 0 else []
+            else:
+                p0, p1, p2 = vals
+                den = p0 - 2 * p1 + p2
+                ts = [(p0 - p1) / den] if abs(den) > 1e-9 else []
+            for t in ts:
+                if not 0.001 < t < 0.999:
+                    continue
+                at = _at(kind, pts, t)
+                over = max(at[axis] - hi, lo - at[axis])
+                if over > tol:
+                    marks.append((over, {"at": [round(at[0], 1), round(at[1], 1)], "r": round(max(12, over * 5)),
+                                         "edge": ["xy"[axis], round(hi if at[axis] > hi else lo, 1)],
+                                         "note": f"{over:.1f} units past the node"}))
+    marks.sort(key=lambda m: -m[0])
+    return [m for _, m in marks]
+
+
+def _at(kind, pts, t):
+    """The point of a curve at t."""
+    mt = 1 - t
+    w = (mt ** 3, 3 * mt * mt * t, 3 * mt * t * t, t ** 3) if kind == "cubic" else (mt * mt, 2 * mt * t, t * t)
+    return tuple(sum(k * p[axis] for k, p in zip(w, pts)) for axis in (0, 1))
+
+
+def _dot(x, y, note, r=20):
+    return {"at": [round(x, 1), round(y, 1)], "r": r, "note": note}
+
+
 @check(id="outline.zero_length", category="C", scope="outline", applies=sfnt,
        title="No zero-length segments or contours",
        classification="Outlines / Hygiene / Zero-length segments",
@@ -110,44 +154,47 @@ def _extremum_overshoot(kind, pts):
              "(usually harmless).",
        fix="Delete the duplicate nodes in the source.", severity="low", action="confirm")
 def zero_length(v):
-    hits = []
+    hits, names, places = [], [], []
     glyf = v.font["glyf"] if v.facts.get("outline") == "glyf" else None
     for name in v.glyph_order:
-        n = _zero_glyf(glyf, name) if glyf is not None else _zero_pen(v, name)
-        if n:
-            hits.append(f"{glyph_label(v, name)} ×{n}")
+        at = _zero_glyf(glyf, name) if glyf is not None else _zero_pen(v, name)
+        if at:
+            hits.append(f"{glyph_label(v, name)} ×{len(at)}")
+            names.append(name)
+            if len(places) < CANDIDATES:
+                places.append(place(name, *(_dot(*m) for m in at)))
     if hits:
         yield Hit(key="zero-length segments", measured=f"{len(hits)} glyphs", expected="none",
-                  glyphs=hits, summary=f"{len(hits)} glyphs have zero-length segments or degenerate contours")
+                  glyphs=hits, names=names, places=places, summary=f"{len(hits)} glyphs have zero-length segments or degenerate contours")
 
 
 def _zero_glyf(glyf, name):
-    """Repeated points (on or off curve) and contours with fewer than 3 distinct points."""
+    """Repeated points (on or off curve) and contours with fewer than 3 distinct points: [(x, y, what)]."""
     g = glyf[name]
     if g.numberOfContours <= 0:
-        return 0
+        return []
     coords, ends, _ = g.getCoordinates(glyf)
-    n, start = 0, 0
+    at, start = [], 0
     for end in ends:
         pts = list(coords[start:end + 1])
         start = end + 1
         if len(set(pts)) < 3:
-            n += 1
+            at.append((*pts[0], "a contour without an area"))
             continue
-        n += sum(1 for a, b in zip(pts, pts[1:] + pts[:1]) if a == b)
-    return n
+        at += [(*a, "the same point twice") for a, b in zip(pts, pts[1:] + pts[:1]) if a == b]
+    return at
 
 
 def _zero_pen(v, name):
-    n = 0
+    at = []
     for contour in _contours(v, name):
         segs = list(_segments(contour))
         pts = {p for _, seg in segs for p in seg}
         if len(pts) <= 1:
-            n += 1
+            at += [(*p, "a contour without an area") for p in pts] or [(*contour[0][1][0], "a contour without an area")]
             continue
-        n += sum(1 for _, seg in segs if len(set(seg)) == 1)
-    return n
+        at += [(*seg[0], "a segment of zero length") for _, seg in segs if len(set(seg)) == 1]
+    return at
 
 
 @check(id="outline.extrema", category="C", scope="outline", applies=sfnt,
@@ -180,15 +227,16 @@ def extrema(v):
             if k and worst_slanted <= tol:  # nodes on slanted extremes: a way of drawing italics, not a slip
                 slanted_only += 1
             else:
-                hits.append((worst, f"{glyph_label(v, name)}: {count} × up to {worst:.1f}"))
+                hits.append((worst, f"{glyph_label(v, name)}: {count} × up to {worst:.1f}", name))
     if not hits:
         return
     hits.sort(reverse=True)
-    big = sum(1 for w, _ in hits if w >= large)
+    big = sum(1 for w, _, _ in hits if w >= large)
     note = f"; {slanted_only} more have nodes on slanted extremes" if slanted_only else ""
     texture = _concentrated(hits, len(v.glyph_order))
     yield Hit(key="extremes inside curves", measured=f"{len(hits)} glyphs ({big} by {large:g}+ units{note})",
-              expected=f"overshoot ≤ {tol:g}", glyphs=[h for _, h in hits], action="ok" if texture else None,
+              expected=f"overshoot ≤ {tol:g}", glyphs=[h for _, h, _ in hits], action="ok" if texture else None,
+              names=[n for _, _, n in hits], places=[place(n, *_extrema_marks(_contours(v, n), tol)) for _, _, n in hits[:CANDIDATES]],
               summary=f"{len(hits)} glyphs have extremes inside curves" + (", the font is drawn that way" if texture else
                       f", {big} of them by {large:g} units or more" if big else ""),
               severity="medium" if big and not texture else None)
@@ -202,15 +250,18 @@ def extrema(v):
              "TrueType rounds at export, CFF keeps them.",
        fix="Round coordinates in the source (Round Coordinates and Metrics) and export again.", severity="low", action="confirm")
 def fractional(v):
-    hits = []
+    hits, names, places = [], [], []
     for name in v.glyph_order:
-        n = sum(1 for op, args in v.recording(name) if op not in ("addComponent", "closePath", "endPath")
-                for p in args if p is not None and (p[0] != int(p[0]) or p[1] != int(p[1])))
-        if n:
-            hits.append(f"{glyph_label(v, name)} ×{n}")
+        at = [p for op, args in v.recording(name) if op not in ("addComponent", "closePath", "endPath")
+              for p in args if p is not None and (p[0] != int(p[0]) or p[1] != int(p[1]))]
+        if at:
+            hits.append(f"{glyph_label(v, name)} ×{len(at)}")
+            names.append(name)
+            if len(places) < CANDIDATES:
+                places.append(place(name, *(_dot(x, y, "not on a whole unit", 6) for x, y in at)))
     if hits:
         yield Hit(key="fractional coordinates", measured=f"{len(hits)} glyphs", expected="integers",
-                  glyphs=hits, summary=f"{len(hits)} glyphs have fractional coordinates")
+                  glyphs=hits, names=names, places=places, summary=f"{len(hits)} glyphs have fractional coordinates")
 
 
 # ------------------------------------------------------------------ direction and leftovers
@@ -291,14 +342,14 @@ def _curve_polygon(pts, on):
 
 
 def _reversed_outer(polys):
-    """How many contours run counterclockwise without lying inside a larger one: TrueType wants outer contours clockwise."""
-    polys = [(p, _area(p)) for p in polys if len(p) >= 3]
-    bad = 0
+    """The contours (their numbers) that run counterclockwise without lying inside a larger one: TrueType wants outer contours clockwise."""
+    polys = [(p, _area(p) if len(p) >= 3 else 0) for p in polys]
+    bad = []
     for i, (poly, area) in enumerate(polys):
         if area <= 1:  # clockwise, or too small to tell
             continue
         if not any(_contained(poly, other) for j, (other, a) in enumerate(polys) if j != i and abs(a) > abs(area)):
-            bad += 1
+            bad.append(i)
     return bad
 
 
@@ -325,31 +376,45 @@ def _concentrated(hits, total):
        fix="Reverse the direction of the listed glyphs' outer contours in the source (Glyphs: Paths > Correct Path Direction).",
        severity="low")
 def direction(v):
-    hits, total = [], 0
+    hits, names, places, total = [], [], [], 0
     glyf = v.font["glyf"]
     for name in v.glyph_order:
-        n = _wrong_direction_glyf(glyf, name)
+        bad = _wrong_direction_glyf(glyf, name)
         total += 1
-        if n:
-            hits.append(f"{glyph_label(v, name)} ×{n}")
+        if bad:
+            hits.append(f"{glyph_label(v, name)} ×{len(bad)}")
+            names.append(name)
+            if len(places) < CANDIDATES:
+                places.append(place(name, *_direction_marks(v, name, bad)))
     if _concentrated(hits, total):
         yield Hit(key="direction across the font", measured=f"{len(hits)} of {total} glyphs", expected="clockwise outer contours",
                   action="ok", summary=f"outer contours are counterclockwise in {len(hits)} of {total} glyphs: the whole font is built that way")
     elif hits:
         yield Hit(key="outer contours counterclockwise", measured=f"{len(hits)} glyphs", expected="clockwise",
-                  glyphs=hits, summary=f"{len(hits)} glyphs have counterclockwise outer contours")
+                  glyphs=hits, names=names, places=places, summary=f"{len(hits)} glyphs have counterclockwise outer contours")
+
+
+def _direction_marks(v, name, numbers):
+    """The contours and an arrow along the longest side of each, the way it runs now."""
+    marks = []
+    for i, contour in enumerate(_contours(v, name)):
+        if i in numbers:
+            poly = _flatten(list(_segments(contour)))
+            a, b = max(zip(poly, poly[1:] + poly[:1]), key=lambda s: math.dist(*s))
+            marks.append({"contour": contour_path(contour), "arrow": [round(x) for x in (*a, *b)], "note": "runs counterclockwise"})
+    return marks
 
 
 def _leftovers_glyf(glyf, name):
     """The same finding from a TrueType glyph's points: a line that turns back on itself between on-curve points, or a thin triangle."""
     contours = _glyf_contours(glyf, name)
-    n = 0
+    at = []
     for pts, on in contours or []:
         k = len(pts)
         if k == 3 and all(on):
             sides = [math.dist(pts[i], pts[(i + 1) % 3]) for i in range(3)]
             if max(sides) > 0 and 2 * abs(_area(pts)) / max(sides) < 2:
-                n += 1
+                at.append((*pts[0], "a sliver"))
                 continue
         for i in range(k):
             if not (on[i - 1] and on[i] and on[(i + 1) % k]):
@@ -358,13 +423,13 @@ def _leftovers_glyf(glyf, name):
             u, w = (b[0] - a[0], b[1] - a[1]), (c[0] - b[0], c[1] - b[1])
             lu, lw = math.hypot(*u), math.hypot(*w)
             if lu > 0 and lw > 0 and (u[0] * w[0] + u[1] * w[1]) / (lu * lw) < -0.9995:
-                n += 1
-    return n
+                at.append((*b, "the line turns back here"))
+    return at
 
 
 def _leftovers(v, name):
     """Contours that go back along themselves: 2-point loops, thin triangles, spikes (a line that returns on its own path)."""
-    n = 0
+    at = []
     for contour in _contours(v, name):
         segs = list(_segments(contour))
         lines = [pts for kind, pts in segs if kind == "line"]
@@ -372,7 +437,7 @@ def _leftovers(v, name):
             poly = [pts[0] for _, pts in segs]
             sides = [math.dist(poly[i], poly[(i + 1) % 3]) for i in range(3)]
             if max(sides) > 0 and 2 * abs(_area(poly)) / max(sides) < 2:
-                n += 1
+                at.append((*poly[0], "a sliver"))
                 continue
         for (k1, a), (k2, b) in zip(segs, segs[1:] + segs[:1]):
             if k1 != "line" or k2 != "line":
@@ -380,8 +445,8 @@ def _leftovers(v, name):
             u, w = (a[1][0] - a[0][0], a[1][1] - a[0][1]), (b[1][0] - b[0][0], b[1][1] - b[0][1])
             lu, lw = math.hypot(*u), math.hypot(*w)
             if lu > 0 and lw > 0 and (u[0] * w[0] + u[1] * w[1]) / (lu * lw) < -0.9995:
-                n += 1
-    return n
+                at.append((*a[1], "the line turns back here"))
+    return at
 
 
 @check(id="outline.overlap_leftovers", category="C", scope="outline", applies=sfnt,
@@ -393,16 +458,19 @@ def _leftovers(v, name):
        fix="Remove the leftover contours or points in the source after overlap removal (Glyphs: Remove Overlap, then Tidy Up Paths).",
        severity="low", action="confirm")
 def overlap_leftovers(v):
-    hits, total = [], 0
+    hits, names, places, total = [], [], [], 0
     glyf = v.font["glyf"] if v.facts.get("outline") == "glyf" else None
     for name in v.glyph_order:
-        n = _leftovers_glyf(glyf, name) if glyf is not None else _leftovers(v, name)
+        at = _leftovers_glyf(glyf, name) if glyf is not None else _leftovers(v, name)
         total += 1
-        if n:
-            hits.append(f"{glyph_label(v, name)} ×{n}")
+        if at:
+            hits.append(f"{glyph_label(v, name)} ×{len(at)}")
+            names.append(name)
+            if len(places) < CANDIDATES:
+                places.append(place(name, *(_dot(*m) for m in at)))
     if _concentrated(hits, total):
         yield Hit(key="leftovers across the font", measured=f"{len(hits)} of {total} glyphs", expected="none", action="ok",
                   summary=f"{len(hits)} of {total} glyphs have contours that retrace themselves: the drawing is built that way")
     elif hits:
-        yield Hit(key="contours that retrace themselves", measured=f"{len(hits)} glyphs", expected="none", glyphs=hits,
+        yield Hit(key="contours that retrace themselves", measured=f"{len(hits)} glyphs", expected="none", glyphs=hits, names=names, places=places,
                   summary=f"{len(hits)} glyphs have contours that retrace themselves (leftovers of overlap removal)")

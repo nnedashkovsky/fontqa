@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """How long the page takes to start and to check, measured in headless Chromium.
 
-    python tests/perf.py [--json out.json] [--files 60]
+    python tests/perf.py [--json out.json] [--files 60] [--limits]
 
 Serves the built site and a generated delivery locally (the Pyodide and HarfBuzz CDNs are
 the real ones, so the numbers include the network) and reports:
@@ -35,6 +35,8 @@ sys.path.insert(0, HERE)
 
 import build_site  # noqa: E402
 import fontkit as fk  # noqa: E402
+
+LIMITS = {"warm start": 30, "second check, Engineer, 2 fonts": 15, "big delivery": 90}  # seconds, on a shared runner
 
 RUN = """
 async ([rels, level, attachments]) => {
@@ -83,6 +85,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--json")
     ap.add_argument("--files", type=int, default=60)
+    ap.add_argument("--limits", action="store_true", help="fail when a stage takes several times what it should (LIMITS)")
     ap.add_argument("--sw", action="store_true", help="let the page register its service worker (it does not on localhost) and also measure an offline start")
     args = ap.parse_args()
     from playwright.sync_api import sync_playwright
@@ -142,6 +145,11 @@ def main():
         shutil.rmtree(site, ignore_errors=True)
     for k, v in result.items():
         print(f"{k:40} {v}")
+    if args.limits:
+        slow = [f"{k}: {v.get('seconds', v.get('seconds_to_ready'))} s, limit {top}" for k, v in result.items() for name, top in LIMITS.items()
+                if k.startswith(name) and v.get("seconds", v.get("seconds_to_ready")) > top]
+        if slow:
+            sys.exit("too slow: " + "; ".join(slow))
     if args.json:
         with open(args.json, "w") as fh:
             json.dump(result, fh, indent=1)

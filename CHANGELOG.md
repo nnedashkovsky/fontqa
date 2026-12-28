@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.13.0 — 2026-12-28
+
+A report that shows. The answer comes first, and a finding is drawn on the glyph.
+
+- **Verdict.** The report opens with one line ("Not ready: 1 thing to fix", "Nothing broken, 6 questions for you", "Nothing to fix"), the counts, and what the answer rests on: unread files, checks that stopped, a partial run, the Designer level. The terminal prints it first; `issues.json`: `summary.verdict`. Coverage, fonts, scope and the legend moved below the findings.
+- **Findings are rows** with small pictures of the glyphs. A click opens one in place; ↑ ↓ move between them; printing opens all.
+- **Drawings** (`core/figures.py`): the extreme with a close-up, the reversed contour with its direction, leftovers, doubled points, a twin over its equivalent, a static font over the instance of the variable one, the clipping line on the letters it cuts, tabular figures and spaces in their widths. Names, OS/2 and line metrics show their values in a small table, the questioned one marked. `issues.json`: `figures` per finding, at most 12 each and 300 KB a report; the xlsx has a column "Places on the glyphs".
+- **Copy for Glyphs**: the glyphs of a finding as text for an Edit tab, characters where there is one and `/name` for the rest. Names are those of the built font, which can differ from the source.
+- **The page**: after a run the setup shrinks to a line each, and the verdict and the first finding are on the first screen. Everything works by keyboard and is named for screen readers. `web/index.html` is split into `web/page.css` and modules in `web/app/`; the published addresses carry a version, so an old module never meets a new page.
+- `metrics.win_clipping` no longer calls a TrueType letter cut because of a curve handle above the line: it measured the glyph header, which counts handles.
+- Tests: `tests/test_report.py`, `tests/page_walk.py` (a visitor's way through the page, with pictures kept by the build), speed limits in `tests/perf.py`. On the 20 families of the corpus the findings are those of 0.12.0.
+
 ## 0.12.0 — 2026-12-27
 
 Less noise. Measured with `tests/corpus.py` on 20 families that are in use every day: the median family had 4.5 Fix, now 0.5; Arial went from 7 to 0, Georgia from 6 to 1. What an outside inspection found in a large Traditional Chinese family is still found, and more of it.

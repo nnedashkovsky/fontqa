@@ -6,8 +6,10 @@ host cannot, so the list for core/ is written as a file here. The page itself
 is unchanged: open _site/web/.
 """
 
+import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -45,6 +47,28 @@ def fetch_wheels(dest):
     return out
 
 
+def stamp(web):
+    """Put the version of the page's own files into every address between them.
+
+    GitHub Pages lets a browser keep a file for ten minutes, so right after a release a new index.html could meet
+    an old module. With ?v=<hash> a new page asks for new addresses only.
+    """
+    names = sorted(os.path.join(r, n) for r, _, files in os.walk(web) for n in files if n.endswith((".js", ".css", ".html")))
+    digest = hashlib.sha256()
+    text = {}
+    for name in names:
+        with open(name, encoding="utf-8") as f:
+            text[name] = f.read()
+        digest.update(text[name].encode())
+    v = digest.hexdigest()[:10]
+    for name, body in text.items():
+        body = re.sub(r'(from "\./[\w-]+\.js)"', rf'\1?v={v}"', body)
+        body = re.sub(r'((?:src|href)="(?:app/main\.js|page\.css))"', rf'\1?v={v}"', body)
+        body = body.replace('"../worker.js"', f'"../worker.js?v={v}"')
+        with open(name, "w", encoding="utf-8") as f:
+            f.write(body)
+
+
 def main(out=os.path.join(HERE, "_site")):
     shutil.rmtree(out, ignore_errors=True)
     skip = shutil.ignore_patterns("__pycache__", "*.pyc", ".*", "sw.js")
@@ -78,6 +102,7 @@ def main(out=os.path.join(HERE, "_site")):
     data = bundle.make(HERE)
     with open(os.path.join(out, "core.bundle.json"), "w", encoding="utf-8") as f:
         json.dump(data, f, ensure_ascii=False, separators=(",", ":"))
+    stamp(os.path.join(out, "web"))
     with open(os.path.join(out, "wheels.json"), "w") as f:
         json.dump(fetch_wheels(os.path.join(out, "wheels")), f)
     with open(os.path.join(HERE, "web", "sw.js"), encoding="utf-8") as f:

@@ -18,6 +18,7 @@ from collections import Counter, defaultdict
 
 from . import VERSION, inventory, rules
 from . import external as ext
+from . import figures
 from . import tracks
 from .checks import CATEGORIES, REGISTRY, families, in_level, load_all, preset_prefixes
 from .fontview import FontView, assign_outline_keys
@@ -172,6 +173,9 @@ def run(paths, profile="release", ots=None, fontbakery=None, font_json=None, fac
     if stage:
         stage("collecting findings")
     issues, symptoms = _aggregate(hits, today)
+    if stage:
+        stage("drawing the findings")
+    figures.attach(issues, {v.rel: v for v in views})
     if level == "engineer":
         if stage:
             stage("menu simulation")
@@ -267,6 +271,8 @@ def _aggregate(hits, today):
             "last_seen": today or datetime.date.today().isoformat(),
             "_symptom_texts": list(c.symptoms),
             "rule": rules.for_issue(cid),
+            "_places": [(fs[0], h.places) for h, fs in hs if h.places],
+            "_names": [(fs[0], n) for h, fs in hs for n in h.names],
         })
     rows.sort(key=lambda r: (tracks.ORDER[r["track"]], ACTION_ORDER[r["action"]], SEVERITY_ORDER[r["severity"]], r["category"], r["check"], r["key"]))
     symptoms = []
@@ -506,5 +512,34 @@ def _summary(result):
             "by_track": {t: {"title": title, "about": about,
                              **{a: sum(1 for i in result["issues"] if i["track"] == t and i["action"] == a) for a in ACTION_ORDER}}
                          for t, (title, about) in tracks.TRACKS.items()},
+            "verdict": _verdict(result),
             "not_performed": [c["title"] for c in result["checks"] if not c["performed"]],
             "not_applicable": [c["title"] for c in result["checks"] if c["performed"] and c["files_checked"] == 0]}
+
+
+def _verdict(result):
+    """The answer to "can it go out?", with what the answer rests on: a short run must not read like a full one."""
+    n = lambda action, *of: sum(1 for i in result["issues"] if i["action"] == action and i["track"] in of)
+    fix, ask, late = n("fix", "text", "menu"), n("confirm", "text", "menu"), n("fix", "release")
+    many = lambda k, word: f"{k} {word}{'' if k == 1 else 's'}"
+    if fix:
+        state, title = "fix", f"Not ready: {many(fix, 'thing')} to fix"
+    elif late:
+        state, title = "fix", f"The fonts work, {many(late, 'release detail')} to fix"
+    elif ask:
+        state, title = "confirm", f"Nothing broken, {many(ask, 'question')} for you"
+    else:
+        state, title = "clean", "Nothing to fix"
+    limits = []
+    unread = result["inventory"].get("errors") or 0
+    if unread:
+        limits.append(f"{many(unread, 'file')} could not be read and {'was' if unread == 1 else 'were'} not checked further.")
+    if result["errors"]:
+        limits.append(f"{many(len({x['check'] for x in result['errors']}), 'check')} stopped with an error, so {'its' if len(result['errors']) == 1 else 'their'} question is open.")
+    scope = result["scope"]
+    if scope["partial"]:
+        limits.append(f"Only {scope['run']} of {scope['available']} checks were run.")
+    if result["level"] == "designer":
+        limits.append("Drawing checks only: names, menus, installation and release details were not looked at.")
+    return {"state": state, "title": title, "fix": fix, "confirm": ask, "ok": n("ok", "text", "menu"),
+            "release": sum(1 for i in result["issues"] if i["track"] == "release"), "release_fix": late, "limits": limits}

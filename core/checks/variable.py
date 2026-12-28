@@ -19,6 +19,7 @@ from collections import Counter, defaultdict
 from fontTools.pens.boundsPen import BoundsPen
 
 from . import Hit, check, files_of, installable
+from ..figures import CANDIDATES, place
 from ..fontview import glyph_label
 
 KERN_ALPHABET = [chr(c) for c in range(0x20, 0x7F)]
@@ -213,7 +214,8 @@ def interpolation(v):
              for t, gs in sorted(per_kind.items())]
     sampled = f" ({len(glyphs)} of {len(v.glyph_order)} glyphs checked)" if glyphs is not None else ""
     yield Hit(key="interpolation warnings", measured=f"{len(problems)} glyphs{sampled}: " + ", ".join(f"{t} {n}" for t, n in kinds.most_common()),
-              expected="none", glyphs=shown,
+              expected="none", glyphs=shown, names=sorted(problems),
+              places=[place(g, note=", ".join(sorted({p["type"] for p in problems[g]})).replace("_", " ")) for g in sorted(problems)[:CANDIDATES]],
               summary=f"{len(problems)} glyphs have interpolation warnings between masters")
 
 
@@ -522,7 +524,7 @@ def _compare_instance(vf, st, name, coords, text, full_outlines=True):
     # statics exported from Glyphs move a bracket alternate under the base glyph's name and keep the
     # alternate's name for the old design, so swap targets have no same-named twin in the static
     targets = set(swap.values())
-    widths, bounds = [], []
+    widths, bounds, wide, drawn, places = [], [], [], [], []
     pairs, total = _comparable(vf, st)
     for gv, gst in pairs:
         if gv in targets:
@@ -536,6 +538,7 @@ def _compare_instance(vf, st, name, coords, text, full_outlines=True):
         differs = abs(w1 - w2) > 0.5
         if differs:
             widths.append(f"{glyph_label(st, gst)}: VF {round(w1, 1):g}, static {w2}")
+            wide.append(gst)
         if not (full_outlines or differs):
             continue
         p1, p2 = BoundsPen(gs), BoundsPen(sgs)
@@ -544,6 +547,10 @@ def _compare_instance(vf, st, name, coords, text, full_outlines=True):
         b1, b2 = p1.bounds, p2.bounds
         if (b1 is None) != (b2 is None) or (b1 and max(abs(x - y) for x, y in zip(b1, b2)) > OUTLINE_TOL):
             bounds.append(glyph_label(st, gst))
+            drawn.append(gst)
+            if len(places) < CANDIDATES:
+                places.append(place(gst, file=st.rel, note="filled: static, line: instance",
+                                    twin={"file": vf.rel, "glyph": gv, "location": dict(coords), "label": f"{name} of the variable font"}))
     label = f"{name} @ {', '.join(f'{k} {val:g}' for k, val in coords.items())}"
     if not full_outlines:
         label += " (outlines checked where widths differ)"
@@ -552,11 +559,11 @@ def _compare_instance(vf, st, name, coords, text, full_outlines=True):
     files = [vf.rel, st.rel]
     if widths:
         yield Hit(key=f"instance widths differ from static", files=files, measured=f"{label}: {len(widths)} glyphs",
-                  expected="same advance widths", glyphs=widths,
+                  expected="same advance widths", glyphs=widths, names=wide,
                   summary=f"{len(widths)} advance widths of the instance differ from the static font")
     if bounds:
         yield Hit(key=f"instance outlines differ from static", files=files, measured=f"{label}: {len(bounds)} glyphs",
-                  expected=f"same outlines (bounds within {OUTLINE_TOL} units)", glyphs=bounds, action="confirm",
+                  expected=f"same outlines (bounds within {OUTLINE_TOL} units)", glyphs=bounds, action="confirm", names=drawn, places=places,
                   summary=f"{len(bounds)} glyph outlines of the instance differ from the static font")
     a = _shape(vf.path, text, coords)
     b = _shape(st.path, text)

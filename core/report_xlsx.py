@@ -51,6 +51,16 @@ def _sheet(wb, title, header, rows, widths, wrap=(), freeze="A2"):
     return ws
 
 
+def _places(issue):
+    """'zero (U+0030 0): 312, -9 (1.2 units past the node); …' for the glyphs the report draws."""
+    out = []
+    for f in issue["figures"]:
+        at = [f"{m['at'][0]:g}, {m['at'][1]:g} ({m['note']})" for m in f.get("marks", []) if "at" in m]
+        if at:
+            out.append(f"{f['label']}{' in ' + f['style'] if f.get('style') else ''}: " + "; ".join(at))
+    return "\n".join(out)
+
+
 def render(r):
     wb = Workbook()
     wb.remove(wb.active)
@@ -104,13 +114,13 @@ def render(r):
                      i["severity"].title(), i["judgment"], i["expected"],
                      i["measured"] + (f"\n{by_file}" if by_file else ""), i["basis"], len(i["files"]),
                      i["files_summary"], "\n".join(i["files"]), ", ".join(i["glyphs"][:150]) + (" …" if i["glyph_count"] > 150 else ""),
-                     i["fix"], ", ".join(i["symptoms"]), i["status"], i["comment"], i["first_seen"], i["last_seen"], i["key"], i["tracker"]])
+                     i["fix"], ", ".join(i["symptoms"]), i["status"], i["comment"], i["first_seen"], i["last_seen"], i["key"], i["tracker"], _places(i)])
     ws = _sheet(wb, "Issues", ["No.", "Track", "Cause", "Cat.", "Classification", "Issue (summary)", "Action", "Severity", "Judgment",
                                "Expected", "Measured", "Basis for comparison", "Files", "Files (summary)", "Applicable files",
                                "Glyphs / code points", "Suggested fix direction", "Symptoms", "Status", "Comment",
-                               "First seen", "Last seen", "Key", "Text for a tracker"],
-                rows, (7, 20, 18, 5, 34, 46, 9, 9, 8, 26, 34, 46, 6, 24, 46, 46, 46, 10, 12, 30, 11, 11, 30, 70),
-                wrap=(5, 6, 10, 11, 12, 14, 15, 16, 17, 24), freeze="G2")
+                               "First seen", "Last seen", "Key", "Text for a tracker", "Places on the glyphs"],
+                rows, (7, 20, 18, 5, 34, 46, 9, 9, 8, 26, 34, 46, 6, 24, 46, 46, 46, 10, 12, 30, 11, 11, 30, 70, 60),
+                wrap=(5, 6, 10, 11, 12, 14, 15, 16, 17, 24, 25), freeze="G2")
     for row in ws.iter_rows(min_row=2):
         action = next(k for k, v in ACTION_LABEL.items() if v == row[6].value)
         row[6].fill = FILL[action]
