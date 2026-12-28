@@ -112,8 +112,22 @@ def test_text_for_glyphs():
     names = [("a.ttf", n) for n in ("A", "A.ss01", "A-cy", "slash", "space", "acutecomb", "Ohm", "A")]
     copy = figures._copy(names, view)
     # characters as they are; a slash would start a name, a space vanish, a mark jump on the letter before it, Ohm turn into Omega
-    assert copy == {"text": "A/A.ss01 А/slash /space /acutecomb /Ohm", "count": 7, "total": 7}
+    assert copy == {"text": "A/A.ss01 А/slash /space /acutecomb /Ohm", "count": 7, "total": 7, "of": "glyph"}
     assert figures._copy([], view) is None
+    # a kerning pair stands together, a space before the next one
+    pairs = figures._copy([("a.ttf", ("A", "slash")), ("a.ttf", ("A-cy", "A")), ("a.ttf", ("A", "slash"))], view)
+    assert pairs == {"text": "A/slash АA", "count": 2, "total": 2, "of": "pair"}
+
+
+@pytest.mark.parametrize("said,shown", [
+    ("copies of one style differ", "Copies of one style differ"), ("non-RIBBI style", "Non-RIBBI style"),
+    ("é and è have one drawing", "é and è have one drawing"), ("и: no advance width", "и: no advance width"), ("xAvgCharWidth is 12", "xAvgCharWidth is 12"),
+    ("uni0410 is empty", "uni0410 is empty"), ("zero.tf is wide", "zero.tf is wide"), ("grad: a tag", "grad: a tag"),
+    ("1 glyphs have extremes", "1 glyph has extremes"), ("21 glyphs have extremes", "21 glyphs have extremes"), ("1–2 units off", "1–2 units off"),
+])
+def test_a_summary_is_a_sentence_and_a_letter_stays_itself(said, shown):
+    from core.inspection import _sentence
+    assert _sentence(said) == shown
 
 
 def test_verdict_says_what_it_rests_on(bad, tmp_path):

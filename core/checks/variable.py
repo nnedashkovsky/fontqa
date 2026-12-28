@@ -84,12 +84,14 @@ def default_instance(v):
 
 
 @check(id="vf.instance_names", category="G", scope="file", applies=installable_variable,
-       title="Named instances have unique names",
-       classification="Variable font / Named instances / Duplicate names",
-       what="no two named instances share a subfamily name or a PostScript name",
-       basis="Font menus list instances by name; duplicates show twice and write the same name into documents.",
-       fix="Rename the duplicate instances in the source.", severity="medium",
-       symptoms=("Font menus: the same style name appears twice",))
+       title="Named instances have names of their own and stand where the names say",
+       classification="Variable font / Named instances / Names and weights",
+       what="no two named instances share a subfamily name or a PostScript name; on a weight axis with the Regular at 400, an instance "
+            "stands at the weight its name means (Light 300, Bold 700)",
+       basis="Font menus list instances by name; duplicates show twice and write the same name into documents. CSS and Office ask for "
+             "a weight by number: a Bold at 600 is not the bold they show.",
+       fix="Rename the duplicate instances in the source; move the instance, or map the axis (avar) so that the names meet the numbers.", severity="medium",
+       symptoms=("Font menus: the same style name appears twice", "Browsers: font-weight: 700 is heavier than the style called Bold"))
 def instance_names(v):
     font = v.font
     subs = Counter(_name(font, i.subfamilyNameID) for i in font["fvar"].instances)
@@ -102,6 +104,13 @@ def instance_names(v):
     if duppa:
         yield Hit(key="duplicate instance PostScript names", measured=", ".join(duppa), expected="unique",
                   summary="instance PostScript names repeat: " + ", ".join(duppa))
+    from .metrics import expected_weight
+    at = [(name, i.coordinates["wght"], expected_weight(name)) for i in font["fvar"].instances if "wght" in i.coordinates and (name := _name(font, i.subfamilyNameID))]
+    regular = {x for _, x, means in at if means == 400}
+    off = [(name, x, means) for name, x, means in at if abs(x - means) >= 100]
+    if off and 400 in regular and len(off) <= len(at) / 2:  # else the axis has a scale of its own
+        yield Hit(key="instances away from their weight", measured=", ".join(f"{n} at {x:g}" for n, x, _ in off), expected=", ".join(f"{n} at {means}" for n, _, means in off),
+                  action="confirm", severity="low", summary=", ".join(f"{n} stands at {x:g}" for n, x, _ in off[:4]) + f": programs that ask by number expect {off[0][2]}")
 
 
 @check(id="vf.stat", category="G", scope="file", applies=variable,
@@ -150,7 +159,8 @@ def stat(v):
 @check(id="vf.var_tables", category="G", scope="file", applies=variable,
        title="Variation tables for metrics",
        classification="Variable font / Variation tables / HVAR, VVAR",
-       what="HVAR exists; HVAR side-bearing maps and VVAR (for fonts with vertical metrics) are reported",
+       what="HVAR exists and gives the same widths as gvar at the ends of every axis; HVAR side-bearing maps and VVAR (for fonts with "
+            "vertical metrics) are reported",
        basis="OpenType HVAR (recommended): without it apps must run gvar to get advances; LSB/RSB maps and VVAR "
              "are recommended too, but their absence is usually harmless.",
        fix="Let the export build HVAR (and VVAR for vertical fonts).", severity="low", action="ok")
@@ -161,12 +171,129 @@ def var_tables(v):
                   action="confirm", severity="medium")
     elif "HVAR" in font:
         hv = font["HVAR"].table
+        wrong = _width_quarrel(font) if "gvar" in font else []
+        if wrong:
+            yield Hit(key="HVAR and gvar disagree on widths", measured=f"{len(wrong)} glyphs", expected="the same widths", action="fix", severity="high",
+                      names=[g for g, _, _ in wrong], glyphs=[f"{glyph_label(v, g)}: HVAR {a:+.0f}, gvar {b:+.0f}" for g, a, b in wrong],
+                      summary=f"the widths in HVAR are not those of the outlines (gvar) in {len(wrong)} glyphs")
         if not getattr(hv, "LsbMap", None) and not getattr(hv, "RsbMap", None):
             yield Hit(key="HVAR without side-bearing maps", measured="advance map only", expected="LSB/RSB maps",
                       summary="HVAR holds advance deltas only (no LSB/RSB maps)")
     if "vmtx" in font and "VVAR" not in font:
         yield Hit(key="no VVAR", measured="vmtx without VVAR", expected="VVAR",
                   summary="vertical metrics without VVAR")
+
+
+def _width_quarrel(font):
+    """[(glyph, change of the width by HVAR, by gvar)] where the two differ at an end of an axis; a large font is sampled."""
+    from fontTools.varLib.models import supportScalar
+    from fontTools.varLib.varStore import VarStoreInstancer
+    hvar, gvar, order = font["HVAR"].table, font["gvar"], font.getGlyphOrder()
+    mapping = hvar.AdvWidthMap.mapping if hvar.AdvWidthMap else None
+    places = [{a.axisTag: end} for a in font["fvar"].axes for end, there in ((-1.0, a.minValue < a.defaultValue), (1.0, a.maxValue > a.defaultValue)) if there]
+    by_store = [VarStoreInstancer(hvar.VarStore, font["fvar"].axes, loc) for loc in places]
+    step = max(1, len(order) // SAMPLE)
+    out = []
+    for gid in range(0, len(order), step):
+        g = order[gid]
+        deltas = []
+        for t in gvar.variations.get(g, []):
+            c = t.coordinates
+            if len(c) >= 4:  # the last four points are the side bearing points: left, right, top, bottom
+                left, right = c[-4], c[-3]
+                d = (right[0] if right else 0) - (left[0] if left else 0)
+                if d:
+                    deltas.append((t.axes, d))
+        for loc, store in zip(places, by_store):
+            said = store[mapping[g] if mapping is not None else gid]
+            drawn = sum(supportScalar(loc, axes) * d for axes, d in deltas)
+            if abs(said - drawn) > 2:
+                out.append((g, said, drawn))
+                break
+    return out
+
+
+REGISTERED = {"wght": (1, 1000), "wdth": (0.1, 1000), "ital": (0, 1), "slnt": (-90, 90), "opsz": (0.1, 10000)}
+
+
+@check(id="vf.axes", category="G", scope="file", applies=variable,
+       title="The axes are within their limits",
+       classification="Variable font / Axes / Ranges and tags",
+       what="registered axes stay inside the range OpenType gives them (weight 1–1000, width above 0, italic 0–1, slant −90…90, optical size "
+            "above 0), the default lies between the ends, no axis is without a range, and axes of the foundry's own have tags in capitals",
+       basis="OpenType spec, design-variation axis tag registry. CSS and the applications clip or refuse values outside; a lower-case tag that is not "
+             "registered may get a meaning of its own later.",
+       fix="Correct the axis limits in the source (axis locations of the masters and the instances).", severity="medium",
+       symptoms=("Browsers: font-weight does not reach the heavy end",))
+def axes(v):
+    wrong, idle, tags = [], [], []
+    for a in v.facts["variation"]["axes"]:
+        low, high = REGISTERED.get(a["tag"], (None, None))
+        text = f"{a['tag']} {a['min']:g}…{a['max']:g}, default {a['default']:g}"
+        if not a["min"] <= a["default"] <= a["max"] or low is not None and (a["min"] < low or a["max"] > high):
+            wrong.append(text + (f" (allowed {low:g}…{high:g})" if low is not None and (a["min"] < low or a["max"] > high) else ""))
+        elif a["min"] == a["max"]:
+            idle.append(text)
+        if low is None and not (a["tag"][:1].isupper() and all(c.isupper() or c.isdigit() for c in a["tag"].strip())):
+            tags.append(a["tag"])
+    if wrong:
+        yield Hit(key="axis outside its limits", measured="; ".join(wrong), expected="values the registry allows", summary="an axis goes beyond its limits: " + "; ".join(wrong))
+    if idle:
+        yield Hit(key="an axis without a range", measured="; ".join(idle), expected="a range", action="confirm", severity="low", summary="an axis that changes nothing: " + "; ".join(idle))
+    if tags:
+        yield Hit(key="tags of own axes", measured=", ".join(tags), expected="capitals and digits", action="confirm", severity="low",
+                  summary=f"{', '.join(tags)}: a foundry's own axis needs a tag in capitals")
+
+
+@check(id="vf.frozen", category="G", scope="outline", applies=variable,
+       confirm=lambda vs: "every letter changes along the axes that change the others",
+       title="Every letter takes part in the axes",
+       classification="Variable font / Interpolation / Glyphs that do not change",
+       what="along an axis that changes nearly all letters, figures and common signs, none keeps one outline from end to end",
+       basis="A glyph with one master, or with the same drawing in all of them, stays Regular in the Black: it looks thin among its neighbours.",
+       fix="Draw the glyph in the masters where it was copied from another one.", severity="medium",
+       symptoms=("All applications: single letters keep their weight when the rest gets bolder",))
+def frozen(v):
+    from ..family import FORMULA, _changes
+    chars = [cp for cp in sorted(v.cmap) if cp < 0x2300 and _changes(cp)]
+    for a in v.facts["variation"]["axes"]:
+        if a["min"] == a["max"]:
+            continue
+        moves = _moving(v, a, {v.cmap[cp] for cp in chars})
+        still = [cp for cp in chars if not moves.get(v.cmap[cp], True)]
+        if still and len(still) <= 0.15 * len(chars) and len(chars) >= 20:
+            signs = all(chr(cp) in FORMULA for cp in still)
+            names = list(dict.fromkeys(v.cmap[cp] for cp in still))
+            shown = ", ".join(chr(cp) for cp in still[:8]) + (f" and {len(still) - 8} more" if len(still) > 8 else "")
+            yield Hit(key=f"do not change along {a['tag']}", measured=f"{len(still)} of {len(chars)} characters", expected="a drawing that changes", names=names,
+                      glyphs=[glyph_label(v, n) for n in names], action="confirm" if signs else None, severity="low" if signs else None,
+                      places=[place(n, note=f"the same from {a['tag']} {a['min']:g} to {a['max']:g}") for n in names[:CANDIDATES]],
+                      summary=f"{shown}: the outline does not change along {a['tag']}, the other letters do")
+
+
+def _moving(v, axis, names):
+    """{glyph: whether its outline changes along an axis}; empty glyphs are left out."""
+    font, tag = v.font, axis["tag"]
+    if "gvar" in font and v.facts.get("outline") == "glyf":
+        glyf, variations, known = font["glyf"], font["gvar"].variations, {}
+
+        def moves(name):
+            if name not in known:
+                known[name] = True  # a component that leads back to itself: a damaged font
+                g = glyf[name]
+                own = any(p and (p[0] or p[1]) for t in variations.get(name, []) if tag in t.axes and any(t.axes[tag]) for p in t.coordinates[:-4])
+                known[name] = own or (g.isComposite() and any(moves(c.glyphName) for c in g.components))
+            return known[name]
+        return {n: moves(n) for n in names if glyf[n].numberOfContours}
+    from ..snapshot import contours
+    ends = [v._memo(("rec", "glyph set", (tag, x)), lambda x=x: font.getGlyphSet(location={tag: x})) for x in (axis["min"], axis["max"])]
+    middle = v.glyph_set
+    out = {}
+    for n in names:
+        drawn = contours(middle, n)
+        if drawn:
+            out[n] = any(contours(e, n) != drawn for e in ends)
+    return out
 
 
 # ------------------------------------------------------------------ interpolation

@@ -80,10 +80,12 @@ export async function indexOf(path = bench.path) {
   }
   return bench.index[path];
 }
-/* "AB/A.ss01 /slash " as Copy for Glyphs writes it -> glyph names of this font */
-export function glyphNames(string, ix) {
+/* "AB/A.ss01 /slash " as Copy for Glyphs writes it -> glyph names of this font; in the text of a finding a plain space only
+   parts one kerning pair from the next (the glyph is written /space) */
+export function glyphNames(string, ix, found = false) {
   const out = [];
   for (const m of string.matchAll(/\/([^/\s]+)(?: |$)|([^/])/gu)) {
+    if (found && m[2] === " ") continue;
     const i = m[1] ? ix.byName.get(m[1]) : ix.byChar.get(m[2].codePointAt(0));
     if (i !== undefined && !out.includes(ix.glyphs[i][0])) out.push(ix.glyphs[i][0]);
   }

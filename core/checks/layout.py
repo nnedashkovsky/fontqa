@@ -11,10 +11,11 @@ HarfBuzz is no witness that such a pair works.
 """
 
 import re
+import unicodedata
 from collections import Counter, defaultdict
 
 from . import Hit, check, sfnt
-from ..figures import CANDIDATES, place
+from ..figures import CANDIDATES, place, row
 from ..fontview import glyph_label
 
 SCRIPT_TAGS = {"Latn": "latn", "Cyrl": "cyrl", "Grek": "grek", "Arab": "arab", "Hebr": "hebr",
@@ -182,6 +183,124 @@ def _feature_of(suffix):
     return SUFFIXES.get(suffix, suffix)
 
 
+DIGITS = [chr(c) for c in range(0x30, 0x3A)]
+FIGURES = {"tnum": "tabular figures", "lnum": "lining figures", "onum": "old-style figures", "pnum": "proportional figures", "sups": "superscripts", "subs": "subscripts",
+           "sinf": "scientific inferiors", "numr": "numerators", "dnom": "denominators"}
+SMALL_CAPS = {"smcp": ("abcdefghijklmnopqrstuvwxyz", "абвгдежзийклмнопрстуфхцчшщъыьэюя"), "c2sc": ("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "АБВГДЕЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯ")}
+
+
+@check(id="layout.alternates", category="D", scope="file", applies=lambda v: sfnt(v) and bool((v.facts.get("layout") or {}).get("GSUB")),
+       title="Figures and small caps are complete in their features",
+       classification="OpenType layout / GSUB / Gaps and mix-ups in alternates",
+       what="a feature for figures (tnum, onum, lnum, pnum, sups, subs, sinf, numr, dnom) has all ten of them or few; two figures never become one "
+            "glyph; small caps do not leave out one to three letters of the alphabet; an alternate is named after the character it stands for",
+       basis="A feature is typed as a list, by hand or by a script. One name left out or taken twice, and a phone number shows an 8 in place of a 3 or "
+             "one figure of another size.",
+       fix="Correct the list in the feature code: every figure and letter once, each with its own alternate.", severity="medium",
+       symptoms=("All applications: with the feature on, one figure or letter stays as it was, or turns into another",))
+def alternates(v):
+    from fontTools import agl
+    for tag, title in FIGURES.items():
+        maps = feature_single_map(v.font, tag)
+        digits = [v.cmap[ord(c)] for c in DIGITS if ord(c) in v.cmap]
+        have = [d for d in digits if d in maps]
+        if len(digits) < 10 or not have:
+            continue
+        lost = [d for d in digits if d not in maps]
+        if len(have) >= 5 and lost and not (tag in ("tnum", "pnum") and _fits_already(v, tag, maps, have, lost)):
+            yield Hit(key=f"{tag}: figures left out", measured=f"{len(have)} of 10", expected="all ten", names=lost, glyphs=[glyph_label(v, d) for d in lost],
+                      places=[row([maps.get(d, d) for d in digits], odd=lost)], summary=f"{title} ({tag}) without {_said(v, lost)}")
+        into = defaultdict(list)
+        for d in have:
+            into[maps[d]].append(d)
+        twice = {g: ds for g, ds in into.items() if len(ds) > 1}
+        if twice:
+            yield Hit(key=f"{tag}: two figures become one", measured="; ".join(f"{_said(v, ds)} → {g}" for g, ds in twice.items()), expected="a glyph for each figure", severity="high",
+                      names=[d for ds in twice.values() for d in ds], glyphs=[f"{glyph_label(v, d)} → {g}" for g, ds in twice.items() for d in ds],
+                      places=[row([maps.get(d, d) for d in digits], odd=list(twice))],
+                      summary=f"{title} ({tag}): " + "; ".join(f"{_said(v, ds, ' and ')} become the same glyph" for ds in twice.values()))
+    for tag, alphabets in SMALL_CAPS.items():
+        maps = feature_single_map(v.font, tag)
+        for letters in alphabets if maps else ():
+            here = [v.cmap[ord(c)] for c in letters if ord(c) in v.cmap]
+            lost = [g for g in here if g not in maps]
+            if 0 < len(lost) <= 3 and len(here) - len(lost) >= 20:
+                yield Hit(key=f"{tag}: letters left out", measured=f"{len(here) - len(lost)} of {len(here)}", expected="the whole alphabet", names=lost,
+                          glyphs=[glyph_label(v, g) for g in lost], places=[place(g, note=f"no {tag}") for g in lost], summary=f"small caps ({tag}) without {_said(v, lost)}")
+    strange = []
+    for tag in (*FIGURES, "smcp", "c2sc", "case", "zero"):
+        for a, b in feature_single_map(v.font, tag).items():
+            p, q = agl.toUnicode(a.split(".")[0]), agl.toUnicode(b.split(".")[0])
+            if "." in b and len(p) == len(q) == 1 and p.upper() != q.upper() and unicodedata.category(p) == unicodedata.category(q):
+                strange.append((tag, a, b))
+    if strange:
+        yield Hit(key="alternates of another character", measured=f"{len(strange)} substitutions", expected="an alternate of the same character", names=[b for _, _, b in strange],
+                  severity="high", glyphs=[f"{tag}: {a} → {b}" for tag, a, b in strange], places=[row([a, b], odd=[b]) for _, a, b in strange[:CANDIDATES]],
+                  summary="; ".join(f"{'in' if n else 'In'} {tag} {_said(v, [a])} turns into {b}" for n, (tag, a, b) in enumerate(strange[:3])) + (f" and {len(strange) - 3} more" if len(strange) > 3 else ""))
+
+
+def _said(v, names, glue=", "):
+    return glue.join(chr(cp) if (cp := v.char_of(n)) else n for n in names)
+
+
+def _fits_already(v, tag, maps, have, lost):
+    """Figures a width feature may leave alone: those that already have the width it gives the others (tnum), or any (pnum: a 0 is as wide either way)."""
+    if tag == "pnum":
+        return True
+    return all(v.widths[d] == v.widths[maps[have[0]]] for d in lost)
+
+
+@check(id="layout.ligatures", category="D", scope="file", applies=lambda v: sfnt(v) and bool((v.facts.get("layout") or {}).get("GSUB")),
+       title="Every ligature can appear, and is the right one",
+       classification="OpenType layout / GSUB ligatures / Rules that never apply",
+       what="no ligature stands behind a shorter one that begins the same way, and a ligature whose name lists its letters stands for those letters",
+       basis="Of the ligatures that begin with one glyph the first that fits is taken: with f f before f f i, the ffi is never seen. Exporters sort "
+             "them by length; rules put together by other tools may not be sorted.",
+       fix="Put the longer ligature first, or correct the letters it stands for.", severity="medium",
+       symptoms=("All applications: ffi is set as ff + i, or fi turns into fl",))
+def ligatures(v):
+    dead, wrong = [], []
+    for kind, subs in _lookups(v.font["GSUB"].table):
+        if kind != 4:
+            continue
+        done = defaultdict(list)
+        for st in subs:
+            for first, rules in st.ligatures.items():
+                for lig in rules:
+                    rest = tuple(lig.Component)
+                    before = next(((r, g) for r, g in done[first] if rest[:len(r)] == r), None)
+                    if before and before != (rest, lig.LigGlyph):
+                        dead.append((first, *rest, lig.LigGlyph, (first, *before[0])))
+                    done[first].append((rest, lig.LigGlyph))
+                    if not _same_letters((first, *rest), lig.LigGlyph):
+                        wrong.append((first, *rest, lig.LigGlyph))
+    if dead:
+        yield Hit(key="ligatures that never apply", measured=f"{len(dead)} rules", expected="none", names=[d[-2] for d in dead],
+                  glyphs=[f"{' + '.join(d[:-2])} → {d[-2]}: taken by {' + '.join(d[-1])}" for d in dead], places=[place(d[-2], note=f"never applies: {' + '.join(d[-1])} comes first") for d in dead[:CANDIDATES]],
+                  summary=f"{len(dead)} ligature{'s' if len(dead) != 1 else ''} never appear{'s' if len(dead) == 1 else ''}: " + ", ".join(d[-2] for d in dead[:5]) + (f" and {len(dead) - 5} more" if len(dead) > 5 else ""))
+    if wrong:
+        yield Hit(key="ligatures of other letters", measured=f"{len(wrong)} rules", expected="the letters in its name", severity="high", names=[w[-1] for w in wrong],
+                  glyphs=[f"{' + '.join(w[:-1])} → {w[-1]}" for w in wrong], places=[row(w, odd=[w[-1]]) for w in wrong[:CANDIDATES]],
+                  summary="; ".join(f"{' + '.join(w[:-1])} gives {w[-1]}" for w in wrong[:3]) + (f" and {len(wrong) - 3} more" if len(wrong) > 3 else ""))
+
+
+LATIN_LIGATURES = {"ff": "ff", "fi": "fi", "fl": "fl", "ffi": "ffi", "ffl": "ffl", "uniFB00": "ff", "uniFB01": "fi", "uniFB02": "fl", "uniFB03": "ffi", "uniFB04": "ffl"}
+
+
+def _same_letters(parts, ligature):
+    """Whether a ligature named after its letters (f_f_i, fi) is made of them. Names that tell nothing pass."""
+    from fontTools import agl
+    base = ligature.split(".")[0]
+    named = list(LATIN_LIGATURES[base]) if base in LATIN_LIGATURES else base.split("_") if "_" in base.strip("_") else None
+    if named is None:
+        return True
+    made = [p for part in parts for p in (list(LATIN_LIGATURES[part.split(".")[0]]) if part.split(".")[0] in LATIN_LIGATURES else part.split(".")[0].split("_"))]
+    if len(named) != len(made):
+        return True
+    letter = lambda name: unicodedata.normalize("NFD", agl.toUnicode(name))[:1].upper()
+    return all(not letter(a) or not letter(b) or letter(a) == letter(b) for a, b in zip(named, made))
+
+
 @check(id="layout.kern_shadowed", category="D", scope="file", applies=sfnt,
        title="No kerning pairs hidden behind earlier subtables",
        classification="OpenType layout / GPOS kern / Unreachable pairs",
@@ -321,22 +440,58 @@ def aalt(v):
         yield Hit(key="substitutions missing from aalt", measured=f"{len(missing)} pairs", expected="0",
                   glyphs=[f"{glyph_label(v, a)} → {glyph_label(v, b)}" for a, b in missing], names=[b for _, b in missing],
                   places=[place(b, note=f"alternate of {glyph_label(v, a)}") for a, b in missing[:CANDIDATES]],
-                  summary=f"{len(missing)} substitutions of other features are not offered by aalt")
+                  summary=f"{len(missing)} substitution{'s' if len(missing) != 1 else ''} of other features {'are' if len(missing) != 1 else 'is'} not offered by aalt")
 
 
 @check(id="layout.marks", category="D", scope="file", applies=sfnt,
        title="Combining marks are positioned",
        classification="OpenType layout / GPOS mark / Mark attachment",
-       what="a font with combining marks in its cmap has a GPOS 'mark' feature",
+       what="a font with combining marks in its cmap has a GPOS 'mark' feature, no vowel is left without anchors while the others have them, and "
+            "no common mark attaches to nothing",
        basis="Without 'mark', a base and a combining mark that have no ready letter in the font stack at the mark's default "
              "position; pairs that do have one (e + acute) are replaced by it and look right.",
        fix="Add anchors (top, bottom…) to bases and marks so the export builds mark/mkmk.", severity="low", action="confirm",
        symptoms=("All applications: decomposed accents sit in the wrong place, e.g. in Vietnamese or NFD-normalized text",))
 def marks(v):
-    import unicodedata
     combining = [cp for cp in v.cmap if 0x300 <= cp <= 0x36F and unicodedata.category(chr(cp)) == "Mn"]
     feats = ((v.facts.get("layout") or {}).get("GPOS") or {}).get("features", [])
     if combining and "mark" not in feats:
         yield Hit(key="no mark feature", measured=f"{len(combining)} combining marks, no 'mark'", expected="'mark' feature",
                   severity="medium" if len(combining) >= 5 else None, action=None if len(combining) >= 5 else "ok",
                   summary=f"{len(combining)} combining marks but no GPOS 'mark' feature")
+    elif combining:
+        yield from _left_without_anchors(v, combining)
+
+
+VOWELS = ("AEIOU", "aeou", "АЕИОУЫЭЮЯ", "аеиоуыэюя", "ΑΕΗΟΥΩ", "αεηουω")
+EVERYDAY = {*range(0x300, 0x30D), 0x30F, 0x311, 0x323, 0x326, 0x327, 0x328, 0x32E, 0x331}
+
+
+def _left_without_anchors(v, combining):
+    """Vowels that take no mark while the others do, and common marks that attach to nothing."""
+    bases, marked = set(), set()
+    table = v.font["GPOS"].table
+    lookups = _lookups(table)
+    for i in _feature_lookups(table, "mark"):
+        kind, subs = lookups[i]
+        for st in subs if kind in (4, 5) else ():
+            marked.update(st.MarkCoverage.glyphs)
+            bases.update((st.BaseCoverage if kind == 4 else st.LigatureCoverage).glyphs)
+    if not bases:
+        return
+    lost = []
+    for vowels in VOWELS:
+        here = [v.cmap[ord(c)] for c in vowels if ord(c) in v.cmap]
+        without = [g for g in here if g not in bases]
+        if 0 < len(without) <= 2 and len(here) - len(without) >= 3:
+            lost += without
+    if lost:
+        yield Hit(key="letters without anchors", measured=f"{len(lost)} letters", expected="anchors, as on the other vowels", names=lost, glyphs=[glyph_label(v, g) for g in lost],
+                  places=[place(g, note="takes no mark") for g in lost[:CANDIDATES]], summary=f"{_said(v, lost)}: no anchors for marks, the other vowels have them")
+    common = [cp for cp in combining if cp in EVERYDAY]
+    loose = [cp for cp in common if v.cmap[cp] not in marked]
+    if loose and len(loose) < 0.5 * len(common):
+        names = [v.cmap[cp] for cp in loose]
+        yield Hit(key="marks without anchors", measured=f"{len(loose)} of {len(common)} common marks", expected="an anchor on each", names=names, glyphs=[glyph_label(v, g) for g in names],
+                  summary=f"{len(loose)} combining mark{'s' if len(loose) != 1 else ''} attach{'es' if len(loose) == 1 else ''} to no letter: "
+                          + ", ".join(unicodedata.name(chr(cp)).replace("COMBINING ", "").lower() for cp in loose[:5]))

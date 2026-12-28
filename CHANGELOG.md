@@ -1,5 +1,37 @@
 # Changelog
 
+## 0.16.0 — 2026-12-28
+
+Accuracy: more broken places are noticed, and it is measured how many.
+
+**Two numbers.** 84 defects are planted into a family, one at a time, and each has to be asked about in the report. In a family drawn for the test 0.15.0 noticed 27 of 84, this version 67. In copies of families that are in use 58 of 148 became 117. The price, on twenty families that are fine and in daily use: 16 lines in the median report instead of 14.5, and 1.5 Fix instead of 0.5; every new Fix was looked at and is a real one. What is still missed is listed in `tests/faults.py` with the reason.
+
+- **A family is its own measure.** A style is held against its neighbours, with pictures of both:
+  - `layout.kern_family`: a pair every other style kerns is left at zero, kerned the other way or several times more in one style; a style without any kerning. Kerning that fades step by step with the weight is left alone.
+  - `layout.features_family`: a feature one style lacks.
+  - `outline.other_style`: a glyph with the very outline it has in another weight, or in the upright.
+  - `tables.family_same`: hinting, a layout table or units per em that differ in one style.
+- **Contours**, in one walk over the font (`core/shapes.py`): `outline.filled` (a black counter, a white gap where contours cross), `outline.stray` (a contour there twice, hidden in the letter, a speck), `outline.overlaps` (static fonts only).
+- **The wrong letter:** `glyphs.mixed_up` (è with the accent of é, an accent left out, ь and ъ in each other's place), `glyphs.zero_width`, `glyphs.bearings` (hmtx against the outline), `charset.case_pairs` (Ё without ё).
+- **Features:** `layout.alternates` (a figure left out of `onum`, 3 that turns into 8, small caps without a letter), `layout.ligatures` (ffi behind ff never applies; f + i that gives fl).
+- **Names and tables:** `names.spaces` (a double, trailing or invisible space; one family spelled in two ways), `os2.decoration`, `post.fixed_pitch`, `os2.average_width`.
+- **Variable fonts:** `vf.axes` (a weight axis that ends at 1500), `vf.frozen` (a letter that stands still while the others get bolder).
+- 102 checks in all, 51 at the Designer level, each with its card.
+- **Rules that looked away** now look:
+  - `layout.marks`: vowels without anchors while the others have them, common marks that attach to nothing;
+  - `glyphs.tabular`: figures a few units apart in a font without `tnum`;
+  - `glyphs.spaces`: a word space wider than an n, or a hair;
+  - `vf.var_tables`: widths in HVAR that are not those of the outlines;
+  - `vf.instance_names`: an instance called Bold that stands at 600;
+  - `os2.unicode_ranges`: a script the font was drawn for and does not declare; `post.italic`: a slanted cursor in an upright font.
+- `outline.direction` asks (Confirm) instead of demanding: the letter looks right. A counter that turns black is a Fix of `outline.filled`.
+- A family check that has nothing to compare (one style, two styles) is now "not applicable" instead of "passed".
+- A stray space in the family name no longer takes a style out of the comparison with its family.
+- Two weights of a monospaced family in WOFF2 are no longer taken for copies of one style.
+- Findings begin with a capital and count properly ("1 glyph has"); characters and names keep their case.
+- The preset *Differences between styles* has the four family checks. **Show on the test page** on a kerning finding opens its pairs in the Kerning view.
+- Tests: `tests/faults.py` counts planted defects, in the drawn family of `tests/sketch.py` or in copies of your own fonts; `tests/test_faults.py` holds every defect to the check that finds it, and says when a missed one is found. `tests/browser_parity.py` compares a family with 26 defects at once.
+
 ## 0.15.0 — 2026-12-28
 
 Font sources, and what changed since the last build.

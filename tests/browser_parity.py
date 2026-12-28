@@ -27,7 +27,9 @@ sys.path.insert(0, ROOT)
 sys.path.insert(0, HERE)
 
 import build_site  # noqa: E402
+import faults as planted  # noqa: E402
 import fontkit as fk  # noqa: E402
+import sketch  # noqa: E402
 import ufokit as uk  # noqa: E402
 from core import inventory  # noqa: E402
 from core.inspection import run  # noqa: E402
@@ -120,6 +122,11 @@ def changes_differences(page, paths, folder):
     return [k for k in here if json.loads(json.dumps(here[k])) != in_browser[k]]
 
 
+DEFECTS = {"counter_direction", "wrong_accent", "speck", "doubled", "not_emboldened", "bow_tie", "accent_touches", "no_width", "figure_width", "wide_space", "case_pair",
+           "stored_bearing", "kern_sign", "kern_huge", "feature_missing", "figure_mixed", "figure_left_out", "double_space", "strikeout", "caret", "fixed_pitch", "average_width",
+           "hinting", "base_lost", "mark_lost", "ligature_order"}
+
+
 def clean_set(folder):
     fk.family(folder)
     fk.family(folder, name="Test Serif", ext=".otf")
@@ -135,6 +142,10 @@ def clean_set(folder):
     uk.ufo(os.path.join(folder, "Sources", "Faulty.ufo"), family="Faulty", version=2, change=faults, info={"xHeight": None, "descender": 200},
            fea="feature ss01 { sub uni0041 by gone; } ss01;\n", kerning={"uni0041": {"uni0056": -40, "lost": -10}})
     uk.ufo(os.path.join(folder, "Sources", "Empty.ufo"), files={"glyphs/contents.plist": None})
+    # the drawn family with two dozen defects in one style and one in the variable font: contours, kerning, features, tables, with their pictures
+    here = os.path.join(folder, "Drawn")
+    planted.plant_many(DEFECTS, sketch.family(here), "Bold", here)
+    planted.plant_many({"width_only", "hvar", "instance_place"}, sketch.variable(here), None, here)
     # one broken font, so that findings, symptoms and menus are compared too, not only their absence
     fk.build(os.path.join(folder, "Desktop", "Broken-Regular.ttf"), family="Broken Sans With A Very Long Family Name",
              names={"version": "1.000"}, widths={0xA0: 400}, os2={"fsSelection": 0x40})

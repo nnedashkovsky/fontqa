@@ -285,7 +285,7 @@ def _issue(i, r, opened):
     search = " ".join([i["id"], i["summary"], i["check"], i["classification"], " ".join(files), " ".join(glyphs[:200])]).lower()
     copy, take = i["copy"], ""
     if copy:
-        label = f"{copy['count']} glyph{'s' if copy['count'] != 1 else ''}" + (f" of {copy['total']}" if copy["total"] > copy["count"] else "")
+        label = f"{copy['count']} {copy.get('of', 'glyph')}{'s' if copy['count'] != 1 else ''}" + (f" of {copy['total']}" if copy["total"] > copy["count"] else "")
         take = (f"<button type='button' class='cp' data-text='{e(copy['text'])}' title='Text for an Edit tab: characters, and /names for glyphs without a code. "
                 f"FontLab and RoboFont read it too'>Copy for Glyphs</button><span class='muted'>{label}</span>")
     # seen only inside the page: it opens these glyphs on the Test page

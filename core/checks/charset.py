@@ -12,7 +12,7 @@ import os
 import unicodedata
 from collections import Counter, defaultdict
 
-from . import Hit, check, families, files_of, sfnt, static
+from . import Hit, NotAsked, check, families, files_of, sfnt, static
 from ..figures import CANDIDATES, place, row
 from ..fontview import glyph_label, is_blank_codepoint
 
@@ -43,7 +43,7 @@ def cp_label(cp):
            "(e.g. a Display sub-family with a smaller set).", severity="medium", action="confirm")
 def family_same(group):
     if len(group) < 2:
-        return
+        raise NotAsked
     sets = {v.rel: set(v.cmap) for v in group}
     union = set().union(*sets.values())
     by_missing = defaultdict(list)
@@ -57,6 +57,38 @@ def family_same(group):
                   measured=f"{len(ms)} codepoints the other styles have", expected="same set",
                   glyphs=[cp_label(c) for c in ms[:60]] + (["…"] if len(ms) > 60 else []),
                   summary=f"{len(vs)} style{'s lack' if len(vs) != 1 else ' lacks'} {len(ms)} character{'s' if len(ms) != 1 else ''} the rest of the family has")
+
+
+# one case in practice: formulas, old encodings, letters that never begin or never end a word
+ONE_CASE = set("ƒµªºßẞıȷſŉĸ")
+SCRIPTS_WITH_CASE = {"Latin": lambda c: c < 0x180 or 0x218 <= c < 0x21C or 0x1E00 <= c < 0x1F00,
+                     "Cyrillic": lambda c: 0x400 <= c < 0x460 or 0x490 <= c < 0x4C0 or 0x4D0 <= c < 0x500, "Greek": lambda c: 0x386 <= c < 0x3CF}
+
+
+def _other_case(c):
+    ch = chr(c)
+    o = ch.lower() if ch.isupper() else ch.upper()
+    return ord(o) if len(o) == 1 and o != ch and ch not in ONE_CASE and o not in ONE_CASE else None
+
+
+@check(id="charset.case_pairs", category="C", scope="file", applies=sfnt,
+       confirm=lambda vs: f"capitals and small letters go in pairs in {len(vs)} fonts",
+       title="Every letter has both cases",
+       classification="Character set / Letters / Capital and small",
+       what="in a script that has both cases, no capital is without its small letter and no small letter without its capital",
+       basis="A name at the start of a sentence, a heading in capitals: the missing half comes from another font. In a drawn alphabet a single "
+             "gap is a slip; alphabets with one case only are left alone.",
+       fix="Draw the other case, or take the lone letter out.", severity="low", action="confirm",
+       symptoms=("All applications: one letter of a heading in capitals comes from another font",))
+def case_pairs(v):
+    for script, inside in SCRIPTS_WITH_CASE.items():
+        letters = {c: o for c in v.cmap if inside(c) and (o := _other_case(c)) and inside(o)}
+        lone = sorted(c for c, o in letters.items() if o not in v.cmap)
+        pairs = (len(letters) - len(lone)) // 2
+        if lone and pairs >= 10 and len(lone) <= pairs:  # fewer pairs: signs of formulas, or an alphabet of one case
+            shown = ", ".join(f"{chr(c)} without {chr(letters[c])}" for c in lone[:6]) + (f" and {len(lone) - 6} more" if len(lone) > 6 else "")
+            yield Hit(key=f"{script}: letters with one case", measured=f"{len(lone)} of {len(letters)} letters", expected="both cases", names=[v.cmap[c] for c in lone],
+                      glyphs=[f"{cp_label(c)}: no {cp_label(letters[c])}" for c in lone], summary=f"letters with one case only: {shown}")
 
 
 def _latin_text(v):
@@ -158,8 +190,8 @@ def empty_mapped(v):
 @check(id="glyphs.spaces", category="C", scope="file", applies=sfnt,
        title="Space widths",
        classification="Glyphs / Spaces / Widths",
-       what="space and no-break space are equally wide; zero-width characters have width 0; "
-            "figure space equals the zero digit",
+       what="space and no-break space are equally wide; the space is narrower than the letter n and wider than a fifth of it; zero-width "
+            "characters have width 0; figure space equals the zero digit",
        basis="Unicode: U+00A0 is a space of the same width that does not break; U+200B…200D, U+2060, "
              "U+FEFF are zero-width; U+2007 is the width of a tabular digit.",
        fix="Set the widths (or make U+00A0 a component of space).", severity="medium")
@@ -168,6 +200,11 @@ def spaces(v):
     if 0x20 in cmap and 0xA0 in cmap and w[cmap[0x20]] != w[cmap[0xA0]]:
         yield Hit(places=[row([cmap[0x20], cmap[0xA0]], odd=[cmap[0xA0]])], names=[cmap[0xA0]], key="no-break space ≠ space", measured=f"space {w[cmap[0x20]]}, nbspace {w[cmap[0xA0]]}",
                   expected="equal", summary=f"space {w[cmap[0x20]]} vs no-break space {w[cmap[0xA0]]}")
+    n = w.get(cmap.get(0x6E), 0)
+    if 0x20 in cmap and n and not v.style.get("fixed_pitch") and not 0.2 * n <= w[cmap[0x20]] <= 1.05 * n:
+        space = w[cmap[0x20]]
+        yield Hit(places=[row([cmap[0x6E], cmap[0x20], cmap[0x6E]], odd=[cmap[0x20]])], names=[cmap[0x20]], key="an unusual word space", measured=f"space {space}, n {n}",
+                  expected="narrower than n, wider than a fifth of it", action="confirm", summary=f"the word space is {'wider than the letter n' if space > n else 'very narrow'}: {space}, n is {n}")
     wide = [f"{cp_label(cp)} {w[cmap[cp]]}" for cp in (0x200B, 0x200C, 0x200D, 0x2060, 0xFEFF)
             if cp in cmap and w[cmap[cp]] != 0]
     if wide:
@@ -224,11 +261,13 @@ def mark_widths(v):
 @check(id="glyphs.tabular", category="C", scope="file", applies=sfnt,
        title="Tabular figures are tabular",
        classification="Glyphs / Figures / Tabular widths",
-       what="with a tnum feature, the figures it produces share one width",
+       what="with a tnum feature, the figures it produces share one width; without it, seven or more figures of one width are not joined by one "
+            "that is a few units off",
        basis="Tables and prices align only when every tabular figure has the same advance.",
        fix="Give all tabular figures (and their variants) the same width.", severity="medium")
 def tabular(v):
     if "tnum" not in ((v.facts.get("layout") or {}).get("GSUB") or {}).get("features", []):
+        yield from _almost_tabular(v)
         return
     from .layout import feature_single_map
     digits = [v.cmap[c] for c in range(0x30, 0x3A) if c in v.cmap]
@@ -242,6 +281,19 @@ def tabular(v):
                   summary="figures produced by tnum have different widths")
 
 
+def _almost_tabular(v):
+    """Without tnum the plain figures say what they are: seven or more of one width and the rest off by a little were meant to be equal."""
+    digits = [v.cmap[c] for c in range(0x30, 0x3A) if c in v.cmap]
+    if len(digits) < 10:
+        return
+    common, n = Counter(v.widths[g] for g in digits).most_common(1)[0]
+    odd = [g for g in digits if v.widths[g] != common]
+    if odd and n >= 7 and max(abs(v.widths[g] - common) for g in odd) <= 0.03 * v.facts["metrics"]["upm"]:
+        yield Hit(key="figures almost of one width", measured=", ".join(f"{glyph_label(v, g)} {v.widths[g]}" for g in odd), expected=f"{common}, as the other {n}",
+                  glyphs=[f"{glyph_label(v, g)} {v.widths[g]}" for g in odd], names=odd, places=[row(digits, odd=odd)], action="confirm",
+                  summary=f"{', '.join(chr(v.char_of(g)) for g in odd)}: {'a width' if len(odd) == 1 else 'widths'} a little off the {common} of the other figures")
+
+
 @check(id="widths.near_equal", category="C", scope="family", applies=static,
        title="Widths that should match across styles differ by a unit or two",
        classification="Character widths / Family / Near-equal widths",
@@ -250,8 +302,11 @@ def tabular(v):
              "A typical case: ◆◇ at 1001 instead of 1000 in some weights.",
        fix="Set the odd widths to the common value in the source.", severity="low", action="confirm")
 def near_equal(group):
-    for italic in (False, True):
-        yield from _near_equal([v for v in group if sfnt(v) and not v.variable and v.italic == italic])
+    rows = [[v for v in group if sfnt(v) and v.italic == italic] for italic in (False, True)]
+    if max(map(len, rows)) < 3:
+        raise NotAsked
+    for row in rows:
+        yield from _near_equal(row)
 
 
 def _style_label(v):

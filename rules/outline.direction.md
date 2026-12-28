@@ -5,9 +5,9 @@ summary: In TrueType outlines every outer contour runs clockwise, so the filled 
 category: C
 level: designer
 severity: low
-action: fix
+action: confirm
 applies: Fonts with TrueType outlines (glyf).
-related: outline.zero_length, outline.overlap_leftovers
+related: outline.filled, outline.zero_length, outline.overlap_leftovers
 sources:
   - OpenType spec, TrueType fundamentals (digitizing a design, outlines) | https://learn.microsoft.com/en-us/typography/opentype/spec/ttch01
   - Glyphs handbook, correcting path direction | https://handbook.glyphsapp.com/
@@ -19,7 +19,7 @@ A glyph is drawn by contours. In a TrueType font the outer contour of a letter r
 
 ## Why it matters
 
-Modern rasterizers fill by the nonzero rule and draw a reversed contour correctly in most cases. Hinting, overlap removal, variable-font interpolation and some renderers still rely on the convention, and a reversed outer contour can show up as a glyph that fills the wrong side, a missing counter or a wrong stroke after editing. It is a hygiene fault, so it is Low.
+Modern rasterizers fill by the nonzero rule and draw a reversed contour correctly in most cases. Hinting, overlap removal, variable-font interpolation and some renderers still rely on the convention, and a reversed outer contour can show up as a glyph that fills the wrong side, a missing counter or a wrong stroke after editing. The letter you see is right, so the finding is a question. A contour whose direction changes what you see, a counter that is black, is a Fix of [Counters are white, strokes are whole](https://nnedashkovsky.github.io/fontqa/rules/#outline.filled).
 
 ## How it is checked
 
@@ -40,4 +40,4 @@ Reverse the direction of the listed glyphs' outer contours in the source. In Gly
 | Glyph | Outer contour | |
 |---|---|---|
 | H | clockwise | good |
-| 、 (U+3001) | counterclockwise | bad: Correct Path Direction in the source |
+| 、 (U+3001) | counterclockwise | worth a look: Correct Path Direction in the source |

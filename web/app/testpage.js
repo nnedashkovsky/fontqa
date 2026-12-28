@@ -110,6 +110,10 @@ export async function showOnBench({ id, check, text, file }) {
     if (pairs.text) setText(pairs.text);
     return open("kerning");
   }
+  if (check === "layout.kern_family") {  // the pairs themselves, with their values between the letters
+    setText(text.replace(/\/\S+ ?/g, "").slice(0, 160) || OWN_TEXT);
+    return open("kerning");
+  }
   if (check === "vf.vs_static" && bench.rows.some((r) => r.st.variable)) {
     if (/[^/\s]/.test(text)) setText(text.replace(/\/\S+ ?/g, "").slice(0, 80) || OWN_TEXT);
     return open("variable");
@@ -117,7 +121,7 @@ export async function showOnBench({ id, check, text, file }) {
   if (FEATURE_OF[check]) { pickFeature(FEATURE_OF[check]); if (check === "glyphs.tabular") setText("0123456789"); return open("features"); }
   $("#gl-q").value = "";
   $("#gl-set").value = "";
-  bench.found = { id, names: glyphNames(text, await indexOf()) };
+  bench.found = { id, names: glyphNames(text, await indexOf(), true) };
   open("glyphs");
 }
 function setText(s, lang = "") { $("#tp-text").value = s; bench.lang = lang; }

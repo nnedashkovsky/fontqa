@@ -18,6 +18,7 @@ one row, as in RT's reports. Defaults for action, severity and judgment come
 from the metadata; a hit may override them when one case is worse than another.
 """
 
+import unicodedata
 from dataclasses import dataclass, field
 from typing import Callable, Optional
 
@@ -35,6 +36,11 @@ CATEGORIES = {
 }
 
 
+class NotAsked(Exception):
+    """Raised by a check that has nothing to go by in these files (one style alone cannot be compared). They count as not
+    looked at instead of passed: a report must not say that something was measured when it was not."""
+
+
 @dataclass
 class Hit:
     key: str
@@ -47,7 +53,7 @@ class Hit:
     severity: Optional[str] = None
     judgment: Optional[str] = None
     places: list = field(default_factory=list)   # where on the glyph, worst first: figures.place(…), figures.row(…)
-    names: list = field(default_factory=list)    # every glyph concerned, by its name in the font: the text to paste into Glyphs
+    names: list = field(default_factory=list)    # every glyph concerned, by its name in the font: the text to paste into Glyphs; a tuple stands together
 
 
 @dataclass
@@ -71,6 +77,7 @@ class Check:
     context: Optional[Callable] = None  # all FontViews -> whether the question makes sense for this set of files at all
     raw: bool = False                # reads the file's bytes only, so it also runs on a file the font library cannot open
     confirm: Optional[Callable] = None  # list of FontViews that passed -> one line of what was measured (facts only)
+    prepare: Optional[Callable] = None  # family checks: called with every FontView while it is open; what it measures stays cached on the view
 
     def applicable(self, view):
         return suits(self.id, view) and (view.ok or self.raw) and (self.applies is None or self.applies(view))
@@ -86,16 +93,16 @@ DESIGNER = frozenset({
     # a file that does not open concerns everyone
     "file.readable",
     # character set and family
-    "charset.family_same", "charset.store_minimum", "charset.required", "charset.nearly_complete", "charset.languages_almost", "glyphs.empty_mapped", "glyphs.notdef",
+    "charset.family_same", "charset.case_pairs", "charset.store_minimum", "charset.required", "charset.nearly_complete", "charset.languages_almost", "glyphs.empty_mapped", "glyphs.notdef",
     # outlines
-    "outline.extrema", "outline.zero_length", "outline.fractional", "outline.direction", "outline.overlap_leftovers",
+    "outline.extrema", "outline.zero_length", "outline.fractional", "outline.direction", "outline.overlap_leftovers", "outline.filled", "outline.stray", "outline.overlaps", "outline.other_style",
     # metrics
-    "glyphs.spaces", "glyphs.tabular", "glyphs.mark_widths", "glyphs.canonical_twins", "widths.near_equal",
+    "glyphs.spaces", "glyphs.tabular", "glyphs.mark_widths", "glyphs.canonical_twins", "glyphs.mixed_up", "glyphs.zero_width", "widths.near_equal",
     "metrics.x_cap_height", "metrics.win_clipping", "metrics.family_vertical",
     # kerning and OpenType features
-    "layout.kern_shadowed", "layout.unreachable", "layout.aalt", "layout.marks",
+    "layout.kern_shadowed", "layout.kern_family", "layout.unreachable", "layout.aalt", "layout.marks", "layout.features_family", "layout.alternates", "layout.ligatures",
     # variable fonts: the drawing side
-    "vf.interpolation", "vf.vs_static",
+    "vf.interpolation", "vf.vs_static", "vf.frozen",
     # sources: everything there is
     "source.files", "source.font_info", "source.features", "source.components", "source.unicodes", "source.kerning", "source.anchors",
     "source.open_contours", "source.fractional", "source.designspace", "source.masters", "source.interpolation",
@@ -104,8 +111,8 @@ DESIGNER = frozenset({
 
 # What can be asked of a source (UFO): the drawing, the character set, spacing, kerning and features. Names, tables, installation
 # and packaging are the compiler's work, and there is nothing of them in a source yet. Overlaps belong in a source too.
-SOURCE = ("file.readable", "source.", "charset.", "glyphs.", "widths.", "outline.direction", "outline.extrema", "outline.zero_length",
-          "layout.kern_shadowed", "layout.marks", "layout.unreachable", "metrics.x_cap_height", "metrics.win_clipping", "metrics.family_vertical")
+SOURCE = ("file.readable", "source.", "charset.", "glyphs.", "widths.", "outline.direction", "outline.extrema", "outline.zero_length", "outline.filled", "outline.stray", "outline.other_style",
+          "layout.kern_shadowed", "layout.kern_family", "layout.features_family", "layout.alternates", "layout.ligatures", "layout.marks", "layout.unreachable", "metrics.x_cap_height", "metrics.win_clipping", "metrics.family_vertical")
 
 
 def suits(check_id, view):
@@ -118,7 +125,7 @@ def suits(check_id, view):
     if check_id == "layout.unreachable" and not features.get("own"):
         return False  # no feature code yet: every alternate would be a finding
     # features.fea did not compile: what the features do is unknown, and that finding stands for the rest
-    return not (check_id in ("layout.unreachable", "layout.marks") and features.get("error"))
+    return not (check_id in ("layout.unreachable", "layout.marks", "layout.alternates", "layout.ligatures", "layout.features_family", "layout.kern_family") and features.get("error"))
 
 
 # Named selections of checks: id prefixes, run inside the chosen level. `all` runs everything the level has.
@@ -126,10 +133,10 @@ PRESETS = {
     "all": {"title": "Everything", "prefixes": None,
             "about": "every check of the chosen level"},
     "differences": {"title": "Differences between styles",
-                    "prefixes": ["charset.family_same", "widths.near_equal", "metrics.family_vertical",
-                                 "names.family_consistent", "lineage.copies_agree", "vf.vs_static"],
-                    "about": "checks that compare fonts with each other: character set, widths, vertical metrics, "
-                             "family-wide names, copies in App/Desktop/Web, variable against static"},
+                    "prefixes": ["charset.family_same", "widths.near_equal", "outline.other_style", "layout.kern_family", "layout.features_family",
+                                 "metrics.family_vertical", "names.family_consistent", "tables.family_same", "lineage.copies_agree", "vf.vs_static"],
+                    "about": "checks that compare fonts with each other: character set, widths, drawings, kerning, features, vertical metrics, "
+                             "family-wide names, tables, copies in App/Desktop/Web, variable against static"},
     "install": {"title": "Installs in the operating system",
                 "prefixes": ["file.", "sfnt.", "head.sane", "maxp.counts", "cmap.usable", "os2.fstype", "external.ots", "names.required", "names.postscript", "names.gdi_length", "names.mac_mirror",
                              "names.unique", "names.version"],
@@ -138,16 +145,16 @@ PRESETS = {
                          "name length for Windows GDI, Windows and Mac names agree, unique names, version. Not the menu order, rendering "
                          "or conflicts with fonts already installed"},
     "names": {"title": "Names", "prefixes": ["names.", "tables.meta"], "about": "name table and family naming"},
-    "tables": {"title": "Table values", "prefixes": ["os2.", "post.", "tables.hinting"],
+    "tables": {"title": "Table values", "prefixes": ["os2.", "post.", "tables.hinting", "tables.family_same"],
                "about": "OS/2, post and hinting values"},
     "metrics": {"title": "Metrics", "prefixes": ["metrics."], "about": "vertical metrics and line spacing"},
     "glyphs": {"title": "Character set and glyphs", "prefixes": ["charset.", "glyphs.", "widths."],
-               "about": "coverage, empty glyphs, spaces, tabular figures, widths"},
-    "outlines": {"title": "Outlines", "prefixes": ["outline."], "about": "extremes, zero-length segments, coordinates"},
+               "about": "coverage, empty glyphs, letters mixed up, spaces, tabular figures, widths"},
+    "outlines": {"title": "Outlines", "prefixes": ["outline."], "about": "filled counters, overlaps, stray contours, extremes, zero-length segments, coordinates"},
     "sources": {"title": "Font sources", "prefixes": ["source."],
                 "about": "UFO and designspace: font info, features, kerning, components, anchors, open contours, coordinates off the grid, "
                          "and whether the masters fit together"},
-    "layout": {"title": "OpenType layout", "prefixes": ["layout."], "about": "scripts, kerning, alternates, marks"},
+    "layout": {"title": "OpenType layout", "prefixes": ["layout."], "about": "scripts, kerning, alternates, ligatures, marks"},
     "variable": {"title": "Variable fonts", "prefixes": ["vf."], "about": "instances, STAT, masters, against statics"},
     "lineage": {"title": "App / Desktop / Web copies", "prefixes": ["lineage."], "about": "copies of one style agree"},
     "release": {"title": "Release", "prefixes": ["release."], "about": "formats, file names, credits, version"},
@@ -207,12 +214,18 @@ def static(v):
 
 # ------------------------------------------------------------- grouping
 
+def family_key(name):
+    """The same for every spelling of a family name that differs in spaces, hyphens, capitals or characters nobody sees: a stray
+    space takes a style out of the family in a font menu, not out of the comparison with its neighbours."""
+    return "".join(c for c in name.casefold() if c not in "-_" and unicodedata.category(c)[0] not in "ZC") or name
+
+
 def families(views):
     """Groups for consistency checks: same family name, same lineage, static vs VF, sources apart from fonts."""
     groups = {}
     for v in views:
         if v.ok:
-            groups.setdefault((v.family, v.lineage or "", v.variable, v.is_source), []).append(v)
+            groups.setdefault((family_key(v.family), v.lineage or "", v.variable, v.is_source), []).append(v)
     return [g for _, g in sorted(groups.items(), key=lambda kv: kv[0])]
 
 
@@ -222,7 +235,7 @@ def files_of(views):
 
 def load_all():
     """Import the check modules (registration happens on import)."""
-    from . import names, metrics, charset, outline, layout, external, release, variable, lineage, install, source  # noqa: F401
+    from . import names, metrics, charset, outline, layout, external, release, variable, lineage, install, source, siblings, contours, glyphs  # noqa: F401
     # registration order depends on which module was imported first (core.inspection imports
     # charset on its own); sort, so the terminal and the browser list the checks the same way
     REGISTRY.sort(key=lambda c: (c.category, c.id))

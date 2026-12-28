@@ -373,8 +373,8 @@ def _concentrated(hits, total):
        what="in TrueType outlines every outer contour runs clockwise (the filled side is on the right)",
        basis="OpenType spec, TrueType fundamentals: 'the black space will always be to the right'. Rasterizers and "
              "hinting that follow the convention misjudge a counterclockwise outer contour.",
-       fix="Reverse the direction of the listed glyphs' outer contours in the source (Glyphs: Paths > Correct Path Direction).",
-       severity="low")
+       fix="Reverse the direction of the listed glyphs' outer contours in the source (Glyphs: Path > Correct Path Direction).",
+       severity="low", action="confirm")
 def direction(v):
     hits, names, places, total = [], [], [], 0
     glyf = v.font["glyf"]

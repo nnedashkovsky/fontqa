@@ -108,6 +108,22 @@ def _quad_ring(pen, reverse_outer=False):
     ellipse(236, 336, reverse_outer)
 
 
+def _filled_ring(pen):
+    """A counter that runs the way of the letter: black instead of white."""
+    fk.box(pen, 700)
+    fk.box(pen, 600, 150, 450, 100)
+
+
+def _twice(pen):
+    fk.box(pen, 700)
+    fk.box(pen, 700)
+
+
+def _crossed(pen):
+    fk.box(pen, 700, 50, 350)
+    fk.box(pen, 500, 250, 550, 200)
+
+
 def _with_spike(pen):
     """A box with a line that goes out and comes back along itself."""
     pen.moveTo((50, 0))
@@ -206,6 +222,31 @@ def _bad_magic(font):
     font["head"].magicNumber = 0
 
 
+def _moved_bearing(font):
+    font["hmtx"]["uni0042"] = (fk.WIDTH, 90)
+
+
+def _wide_axis(font):
+    font["fvar"].axes[0].maxValue = 1500
+
+
+def _still(font):
+    """B does not change along the axis: its deltas are gone (the widths of the kit do not vary)."""
+    font["gvar"].variations["uni0042"] = []
+
+
+def kerned(*pairs):
+    """Feature code with 25 pairs of digits, so that a style counts as kerned, and the pairs given."""
+    plain = [(f"uni{a:04X}", f"uni{b:04X}", -30) for a in range(0x30, 0x35) for b in range(0x35, 0x3A)]
+    return LANGS + "feature kern {\n" + "".join(f"  pos {a} {b} {x};\n" for a, b, x in [*plain, *pairs]) + "} kern;\n"
+
+
+TV = ("uni0054", "uni0056", -90)
+ONUM = "feature onum {\n" + "".join(f"  sub uni{c:04X} by uni{c:04X}.tf;\n" for c in range(0x30, 0x39)) + "} onum;\n"
+LIGATURES = LANGS + "feature liga { sub uni0066 uni0069 by f_l; } liga;\n"
+THREE = ("Regular", "Medium", "Bold")
+
+
 CASES = {
     # names
     "names.gdi_length": lambda d: one(d, family="Test Sans With A Very Long Family Name"),
@@ -220,9 +261,12 @@ CASES = {
     "names.version": lambda d: one(d, names={"version": "1.000"}),
     "names.mac_mirror": lambda d: one(d, mutate=_mac_name),
     "names.family_consistent": lambda d: fk.family(d, per_style={"Bold": {"names": {"copyright": "Someone else"}}}),
+    "names.spaces": lambda d: one(d, names={"familyName": "Test  Sans"}),
     "tables.meta": lambda d: one(d, chars=ASCII + list(range(0x400, 0x500))),
+    "tables.family_same": lambda d: fk.family(d, styles=THREE, web=False, per_style={"Bold": {"hinted": False}}),
     # character set and glyphs
     "charset.family_same": lambda d: fk.family(d, per_style={"Bold": {"chars": [c for c in W if c != 0x20AC]}}),
+    "charset.case_pairs": lambda d: one(d, chars=[c for c in W if c != 0xE9]),
     "charset.store_minimum": lambda d: one(d, chars=[c for c in W if c != 0x20AC]),
     # a Windows-1252 font lacks ő ű: Hungarian is one step away
     "charset.nearly_complete": lambda d: one(d, chars=sorted(set(fk.western()) - {0xB5})),
@@ -235,6 +279,9 @@ CASES = {
                                              shapes={0x212B: _counterclockwise}),
     "glyphs.tabular": lambda d: features_font(d, widths={0x301: 0, "uni0031.tf": 580}),
     "glyphs.mark_widths": lambda d: features_font(d, widths={0x301: 200}),
+    "glyphs.mixed_up": lambda d: one(d, shapes={0xE8: fk.letter(0xE9)}),
+    "glyphs.zero_width": lambda d: one(d, widths={0x42: 0}),
+    "glyphs.bearings": lambda d: one(d, mutate=_moved_bearing),
     "widths.near_equal": lambda d: fk.family(d, styles=("Light", "Regular", "Bold"),
                                              per_style={"Light": {"widths": {0x41: 601}}}),
     # outlines
@@ -242,11 +289,19 @@ CASES = {
     "outline.direction": lambda d: one(d, shapes={0x4F: _counterclockwise}),
     "outline.overlap_leftovers": lambda d: one(d, shapes={0x4F: _with_spike}),
     "outline.zero_length": lambda d: one(d, shapes={0x41: _doubled_point}),
+    "outline.filled": lambda d: one(d, shapes={0x4F: _filled_ring}),
+    "outline.stray": lambda d: one(d, shapes={0x4F: _twice}),
+    "outline.overlaps": lambda d: one(d, shapes={0x4F: _crossed}),
+    "outline.other_style": lambda d: fk.family(d, web=False, per_style={"Bold": {"shapes": {0x4F: fk.letter(0x4F)}}}),
     "outline.fractional": lambda d: one(d, "TestSans-Regular.otf", cff=True, shapes={0x41: _fractional}),
     # layout
     "layout.kern_shadowed": lambda d: one(d, fea=LANGS + (
         "feature kern {\n  pos [uni0041 uni0056] [uni0041 uni0056] -50;\n  subtable;\n"
         "  pos [uni0041 uni0054] [uni0054 uni0059] -30;\n} kern;\n"), mutate=add_legacy_kern),
+    "layout.kern_family": lambda d: fk.family(d, styles=THREE, web=False, fea=kerned(TV), per_style={"Medium": {"fea": kerned()}}),
+    "layout.features_family": lambda d: fk.family(d, styles=THREE, web=False, extra_glyphs=DIGITS_TF, fea=LANGS + TNUM, per_style={"Bold": {"fea": LANGS + KERN}}),
+    "layout.alternates": lambda d: one(d, extra_glyphs=DIGITS_TF, fea=LANGS + ONUM),
+    "layout.ligatures": lambda d: one(d, extra_glyphs={"f_l": (900, fk.CAP)}, fea=LIGATURES),
     "layout.unreachable": lambda d: one(d, extra_glyphs={"uni0041.ss01": (fk.WIDTH, fk.CAP)}),
     "layout.aalt": lambda d: features_font(d, extra_glyphs=dict(DIGITS_TF, **{"uni0041.ss01": (fk.WIDTH, fk.CAP)}),
                                            fea=FEA_CLEAN + "feature ss01 { sub uni0041 by uni0041.ss01; } ss01;\n"),
@@ -259,6 +314,9 @@ CASES = {
     "os2.unicode_ranges": lambda d: one(d, mutate=_set("OS/2", ulUnicodeRange1=0)),
     "os2.codepage_ranges": lambda d: one(d, mutate=_set("OS/2", ulCodePageRange1=0)),
     "post.italic": lambda d: one(d, mutate=_set("post", italicAngle=-12)),
+    "os2.average_width": lambda d: one(d, mutate=_set("OS/2", xAvgCharWidth=2400)),
+    "os2.decoration": lambda d: one(d, os2={"yStrikeoutSize": 0}),
+    "post.fixed_pitch": lambda d: one(d, mutate=_set("post", isFixedPitch=1)),
     "post.format": lambda d: one(d, "TestSans-Regular.woff2", line="Web", flavor="woff2"),
     "metrics.line_spacing": lambda d: one(d, mutate=_set("hhea", ascent=1200)),
     "metrics.use_typo": lambda d: one(d, os2={"fsSelection": 0x40}),
@@ -278,6 +336,8 @@ CASES = {
     "vf.stat": lambda d: fk.variable(d, mutate=_drop("STAT")),
     "vf.var_tables": lambda d: (fk.variable(d, mutate=_drop("HVAR")), {"expect": "No HVAR"})[1],
     "vf.interpolation": lambda d: fk.variable(d, statics=False, bold_shapes={0x41: _rotated_start}),
+    "vf.axes": lambda d: fk.variable(d, statics=False, mutate=_wide_axis),
+    "vf.frozen": lambda d: fk.variable(d, statics=False, mutate=_still),
     "vf.vs_static": lambda d: fk.variable(d, static_bold={"widths": {0x41: 620}}),
     # installation
     "file.readable": lambda d: (one(d), _cut(d, 100))[1],
@@ -346,7 +406,7 @@ def test_check_fires(check_id, tmp_path):
 @pytest.fixture(scope="module")
 def clean(tmp_path_factory):
     folder = tmp_path_factory.mktemp("clean")
-    fk.family(folder)                                   # TrueType, Desktop + Web
+    fk.family(folder, styles=THREE, fea=kerned(TV), mutate=add_legacy_kern)  # TrueType, Desktop + Web, three styles to compare
     fk.family(folder, name="Test Serif", ext=".otf")    # CFF
     features_font(folder)                               # features, marks, kerning
     fk.build(os.path.join(folder, "Web", "TestFeat-Regular.woff2"), family="Test Feat", chars=W + [0x301],
@@ -398,6 +458,15 @@ def test_changelog_names_the_current_version():
     with open(os.path.join(HERE, "..", "CHANGELOG.md"), encoding="utf-8") as fh:
         first = next(line for line in fh if line.startswith("## "))
     assert first.startswith(f"## {VERSION} "), f"CHANGELOG starts with {first.strip()!r}, the core is {VERSION}"
+
+
+def test_readme_counts_the_checks():
+    from core.checks import DESIGNER
+    with open(os.path.join(HERE, "..", "README.md"), encoding="utf-8") as fh:
+        text = fh.read()
+    every, sources = len(load_all()), sum(c.id.startswith("source.") for c in load_all())
+    for said in (f"There are {every} checks: {every - sources} for built fonts, {sources} for sources only", f"({len(DESIGNER)} checks)", f"(all {every} checks)"):
+        assert said in text, said
 
 
 def test_summary_separates_flagged_from_passed(tmp_path):
@@ -453,8 +522,8 @@ def test_partial_run_is_marked_everywhere(tmp_path):
     fk.family(tmp_path)
     paths = inventory.collect([str(tmp_path)])
     result = run(paths, preset="differences", ots={rel: "ok" for _, rel in paths})
-    assert result["scope"]["run"] == 6 and result["scope"]["partial"]
-    assert "Partial run: 6 of 83 checks" in render(result)
+    assert result["scope"]["run"] == 10 and result["scope"]["partial"]
+    assert f"Partial run: 10 of {len(load_all())} checks" in render(result)
     assert render_xlsx(result)[:2] == b"PK"
 
 

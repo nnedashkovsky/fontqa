@@ -13,7 +13,7 @@ Marks (y up, font units):
   {"at": [x, y], "r": radius of interest, "edge": ["x"|"y", value], "note"}   a point, with a close-up
   {"y": value, "name", "cut": 1|-1}    a horizontal line; `cut` shades what lies above (1) or below (-1) it
   {"adv": width}                       the advance width, as two vertical lines
-  {"contour": path, "arrow": [x1, y1, x2, y2], "note"}   one contour and the way it runs
+  {"contour": path, "arrow": [x1, y1, x2, y2], "note"}   one contour, and the way it runs when that is the point
 """
 
 import json
@@ -45,6 +45,14 @@ def row(glyphs, odd=(), note=""):
     return {"kind": "row", "glyphs": list(glyphs), "odd": set(odd), "note": note, "file": None}
 
 
+def side(cells, note=""):
+    """The same glyphs in several styles, side by side; the first cell is the one the finding is about.
+
+    A cell: {"file", "glyphs": names that stand together, "note"} and, when wanted, "kern" (moves the last glyph), "odd".
+    """
+    return {"kind": "side", "cells": [dict(c) for c in cells], "note": note, "file": None}
+
+
 def attach(issues, by_rel):
     """Turn the `_places` and `_names` the aggregation left in every issue into `figures` and `copy`."""
     wanted = {}
@@ -54,21 +62,33 @@ def attach(issues, by_rel):
         many = len({by_rel[rel].label() for rel in issue["files"] if rel in by_rel and by_rel[rel].ok}) > 1
         chosen, issue["figures_more"] = _choose(issue.pop("_places"))
         for k, (rel, p) in enumerate(chosen):
-            wanted.setdefault(p["file"] or rel, []).append((n, k, p, many))
-    drawn = {}
+            if p["kind"] == "side":  # every cell is drawn from a file of its own
+                for m, cell in enumerate(p["cells"]):
+                    wanted.setdefault(cell.get("file") or rel, []).append((n, k, dict(cell, kind="cell", at=m, of=p), many))
+            else:
+                wanted.setdefault(p["file"] or rel, []).append((n, k, p, many))
+    drawn, cells = {}, {}
+    draw = {"row": lambda view, p: _row(view, p), "glyph": lambda view, p: _glyph(view, p, by_rel), "cell": _cell}
     for rel in sorted(wanted):
         view = by_rel.get(rel)
         if view is None or not view.ok:
             continue
         for n, k, p, many in wanted[rel]:
             try:
-                fig = _row(view, p) if p["kind"] == "row" else _glyph(view, p, by_rel)
+                fig = draw[p["kind"]](view, p)
             except Exception:  # an outline that cannot be drawn must not cost the finding
                 fig = None
-            if fig:
+            if fig and p["kind"] == "cell":
+                cells.setdefault((n, k), {"note": p["of"]["note"]})[p["at"]] = fig
+            elif fig:
                 fig["style"] = view.label() if many else ""
                 drawn[n, k] = fig
         view.release()
+    for at, found in cells.items():
+        note = found.pop("note")
+        if 0 in found and len(found) > 1:
+            shown = [found[m] for m in sorted(found)]
+            drawn[at] = {"kind": "side", "cells": shown, "note": note, "low": min(c["low"] for c in shown), "high": max(c["high"] for c in shown)}
     left = BUDGET
     for first, last in ((0, FIRST), (FIRST, PER_ISSUE)):
         for n, issue in enumerate(issues):
@@ -90,7 +110,7 @@ def _choose(places):
         for rel, ps in places:
             if rank < len(ps):
                 p = ps[rank]
-                key = p["glyph"] if p["kind"] == "glyph" else tuple(p["glyphs"])
+                key = p["glyph"] if p["kind"] == "glyph" else tuple(p["glyphs"]) if p["kind"] == "row" else (*p["cells"][0]["glyphs"], p["cells"][0].get("file") or rel)
                 if key not in seen:
                     seen.add(key)
                     if len(out) < PER_ISSUE:
@@ -170,6 +190,22 @@ def _row(view, p):
     return {"kind": "row", "items": items, "note": p["note"], "box": _join(box, [0, 0, 0, height])}
 
 
+def _cell(view, p):
+    """One style of a `side` figure, in thousandths of the em: styles may differ in units."""
+    k, x, items, low, high = 1000 / (view.facts["metrics"]["upm"] or 1000), 0, [], 0, 0
+    for n, name in enumerate(p["glyphs"]):
+        d, bounds = _outline(view.glyph_set, name)
+        if n and n == len(p["glyphs"]) - 1:
+            x += p.get("kern") or 0
+        items.append({"d": d, "x": round(x * k, 1)})
+        x += view.widths[name]
+        if bounds:
+            low, high = min(low, bounds[1] * k), max(high, bounds[3] * k)
+    left = min([0] + [i["x"] for i in items])
+    return {"style": p.get("style") or view.subfamily, "label": " ".join(glyph_label(view, g) for g in p["glyphs"]), "note": p.get("note", ""), "odd": bool(p.get("odd")),
+            "items": items, "k": round(k, 4), "left": left, "width": round(max(x * k - left, 1), 1), "low": round(low), "high": round(high)}
+
+
 # ------------------------------------------------------------------ text for an Edit tab
 
 def _copy(names, by_rel):
@@ -177,21 +213,27 @@ def _copy(names, by_rel):
 
     An encoded glyph goes in as its character: the names in a built font are often not those of the source
     (uni0410 against A-cy) or are missing altogether, while the character finds the glyph either way. The rest go
-    in as /name, closed by a space.
+    in as /name, closed by a space. Glyphs that are found together (a kerning pair) stand together, a space after them.
     """
-    out, seen = [], set()
+    out, seen, pairs = [], set(), False
     total = 0
+
+    def token_of(view, name):
+        cp = view.char_of(name) if view is not None and view.ok else None
+        return chr(cp) if cp is not None and _types(cp) else f"/{name} "
     for rel, name in names:
         view = by_rel.get(rel)
-        cp = view.char_of(name) if view is not None and view.ok else None
-        token = chr(cp) if cp is not None and _types(cp) else f"/{name} "
+        if isinstance(name, tuple):
+            token, pairs = "".join(token_of(view, g) for g in name).strip() + " ", True
+        else:
+            token = token_of(view, name)
         if token in seen:
             continue
         seen.add(token)
         total += 1
         if len(out) < COPY_LIMIT:
             out.append(token)
-    return {"text": "".join(out).strip(), "count": len(out), "total": total} if out else None
+    return {"text": "".join(out).strip(), "count": len(out), "total": total, "of": "pair" if pairs else "glyph"} if out else None
 
 
 def _types(cp):

@@ -56,7 +56,8 @@ def tiles(issue):
     figs = issue["figures"]
     if not figs:
         return ""
-    body = "".join((_row if f["kind"] == "row" else _glyph)(issue, k, f) for k, f in enumerate(figs))
+    draw = {"row": _row, "side": _side}
+    body = "".join(draw.get(f["kind"], _glyph)(issue, k, f) for k, f in enumerate(figs))
     rest = f'<p class="muted figrest">{len(figs)} are drawn; the list below has the others.</p>' if issue.get("figures_more") else ""
     return f'<div class="figs">{body}</div>{rest}'
 
@@ -87,7 +88,7 @@ def _glyph(issue, k, fig):
             under.append(f'<path class="rule" d="M0 {_n(top)}v{_n(high)}M{_n(m["adv"])} {_n(top)}v{_n(high)}"/>')
             facts.append(f"advance width {_n(m['adv'])}")
         elif "contour" in m:
-            over.append(f'<path class="contour" transform="scale(1,-1)" d="{e(m["contour"])}"/>' + _arrow(m["arrow"], 0.05 * size))
+            over.append(f'<path class="contour" transform="scale(1,-1)" d="{e(m["contour"])}"/>' + (_arrow(m["arrow"], 0.05 * size) if m.get("arrow") else ""))
             facts.append(m["note"])
     if fig.get("twin"):
         over.append(f'<path class="twin" transform="scale(1,-1)" d="{e(fig["twin"]["d"])}"/>')
@@ -149,6 +150,21 @@ def _row(issue, k, fig):
             f'{"".join(parts)}</svg></span><span class="cap">{style}<span>{e(names)}</span></span></div>')
 
 
+def _side(issue, k, fig):
+    """The same glyphs in this style and in its neighbours, at one scale, on one line."""
+    low, high = fig["low"], fig["high"]
+    pad = 0.04 * max(high - low, 1)
+    parts = []
+    for c in fig["cells"]:
+        shapes = "".join(f'<path class="gl" transform="translate({_n(i["x"])} 0) scale({c["k"]:g} -{c["k"]:g})" d="{e(i["d"])}"/>' for i in c["items"])
+        parts.append(f'<span class="cell{" odd" if c["odd"] else ""}"><svg viewBox="{_n(c["left"] - pad)} {_n(-high - pad)} {_n(c["width"] + 2 * pad)} {_n(high - low + 2 * pad)}" aria-hidden="true">'
+                     f'<path class="base" d="M{_n(c["left"])} 0h{_n(c["width"])}"/>{shapes}</svg><i>{e(c["style"])}</i><b>{e(c["note"])}</b></span>')
+    said = "; ".join(f"{c['style']}: {c['note']}" for c in fig["cells"])
+    note = f'<span>{e(fig["note"])}</span>' if fig["note"] else ""
+    return (f'<div class="fig wide side" role="img" aria-label="{e(fig["cells"][0]["label"])}. {e(said)}"><span class="pic">{"".join(parts)}</span>'
+            f'<span class="cap"><b>{e(fig["cells"][0]["label"])}</b>{note}</span></div>')
+
+
 CSS = """
 .mini{display:flex;gap:7px;justify-content:flex-end}.mini svg{height:24px;max-width:44px;fill:var(--ink-2)}
 .figs{display:flex;flex-wrap:wrap;gap:10px;margin:2px 0 14px}.figrest{font-size:12px;margin:-6px 0 12px}
@@ -165,6 +181,9 @@ CSS = """
 .fig .twin{fill:none;stroke:var(--bad);stroke-width:1.4}
 .fig rect.adv{fill:none;stroke:var(--line-2)}.fig rect.adv.odd{stroke:var(--bad);fill:var(--bad-soft)}
 .fig text.adv{fill:var(--muted);text-anchor:middle;font-family:var(--mono)}.fig text.adv.odd{fill:var(--bad)}
+.fig.side .pic{align-items:flex-end;justify-content:flex-start;gap:14px;flex-wrap:wrap}.fig.side .cell{display:flex;flex-direction:column;gap:3px;align-items:flex-start;font-size:11px;line-height:1.3;max-width:100%}
+.fig.side .cell svg{height:92px;max-width:220px}.fig.side .cell i{font-style:normal;color:var(--muted)}.fig.side .cell b{font-family:var(--mono);font-weight:500}
+.fig.side .cell.odd{padding:6px 8px;margin:-6px 0;border-radius:5px;background:var(--bad-soft)}.fig.side .cell.odd b{color:var(--bad)}.fig .base{fill:none;stroke:var(--line-2)}
 .fig .cap{display:block;font-size:12px;line-height:1.4;max-width:240px;overflow-wrap:anywhere}.fig.wide .cap{max-width:none}
 .fig .cap b{display:block;font-family:var(--mono);font-size:11.5px;font-weight:500}.fig .cap i{display:block;font-style:normal;color:var(--muted)}
 .fig .facts{display:none;font-family:var(--mono);font-size:11px;color:var(--muted);margin-top:6px}

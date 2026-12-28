@@ -64,7 +64,7 @@ class FontView:
         delivery of 100 CJK fonts never holds more than one parsed font.
         """
         self._font = None
-        for k in [k for k in self._cache if k == "glyphset" or (isinstance(k, tuple) and k[0] in ("bounds", "rec"))]:
+        for k in [k for k in self._cache if k == "glyphset" or (isinstance(k, tuple) and k[0] in ("bounds", "rec", "digest"))]:
             del self._cache[k]
 
     @property
@@ -167,6 +167,21 @@ class FontView:
         rev = self._memo("rev", lambda: _reverse(self.cmap))
         return rev.get(name)
 
+    def shared(self, kind, compute, *tags):
+        """What `compute` gives for this font: worked out once for all copies of a style that have the same drawings and the
+        same bytes in the tables named. Kept when the font is released, so family checks need not open it again."""
+        def key():
+            reader = self.font.reader
+            return (kind, self.outline_key, self.derived_outline_key,
+                    *(hashlib.sha256(reader[t]).digest() if t in reader else b"" for t in tags))
+
+        def value():
+            k = key()
+            if k not in SHARED:
+                SHARED[k] = compute()
+            return SHARED[k]
+        return self._memo(("shared", kind), value)
+
     @property
     def exact_outline_key(self):
         """Hash of the raw glyf+loca or CFF table — cheap for TTF, OTF and WOFF.
@@ -188,13 +203,15 @@ class FontView:
 
     @property
     def derived_outline_key(self):
-        """Glyph order, advance widths and cmap: identical for all copies of one style."""
+        """Glyph order, widths, side bearings, cmap and the bounds of the font: identical for all copies of one style, and not
+        shared by two weights of a monospaced family."""
         def compute():
             h = hashlib.sha256()
             try:
                 h.update("\n".join(self.glyph_order).encode())
                 h.update(repr(sorted(self.font["hmtx"].metrics.items())).encode())
                 h.update(repr(sorted(self.cmap.items())).encode())
+                h.update(repr([getattr(self.font["head"], side) for side in ("xMin", "yMin", "xMax", "yMax")]).encode())
             except Exception:  # a damaged table: the install checks name it; the key just must not stop the run
                 h.update(f"unreadable:{self.facts.get('sha256')}".encode())
             return h.hexdigest()[:16]
@@ -206,17 +223,19 @@ class FontView:
 
 
 SHARED_BOUNDS = {}
+SHARED = {}                      # what FontView.shared worked out, for all copies of a style
 
 
 def assign_outline_keys(views):
     """Give every view the key of the outline table it shares with others.
 
     TTF, OTF and WOFF are keyed by their raw outline bytes. A WOFF2 takes the
-    key of a TTF/OTF/WOFF with the same glyph order, widths and cmap — the same
+    key of a TTF/OTF/WOFF with the same glyph order, widths, cmap and bounds — the same
     style exported to another container — and only gets its own key (and its
     own outline checks) when there is no such sibling.
     """
     SHARED_BOUNDS.clear()
+    SHARED.clear()
     by_derived = {}
     for v in views:
         if v.ok and v.fmt != "WOFF2":

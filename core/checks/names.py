@@ -10,7 +10,7 @@ are often obfuscated on purpose).
 import re
 from collections import defaultdict
 
-from . import Hit, check, families, files_of, installable
+from . import Hit, NotAsked, check, families, family_key, files_of, installable
 
 RIBBI = {"Regular", "Italic", "Bold", "Bold Italic"}
 WEIGHT_WORDS = {
@@ -244,6 +244,56 @@ def required(v):
                   expected="IDs 1–6 present", summary="missing name IDs " + ", ".join(missing))
 
 
+INVISIBLE = {"\u00a0": "no-break space", "\u00ad": "soft hyphen", "\u200b": "zero-width space", "\u200e": "left-to-right mark", "\u200f": "right-to-left mark",
+             "\u2060": "word joiner", "\ufeff": "byte order mark", "\t": "tab", "\n": "line break", "\r": "line break"}
+
+
+def _space_trouble(text):
+    """What is wrong with the spaces of a name: '' when nothing is."""
+    said = []
+    if text != text.strip():
+        said.append("a space at the " + ("start" if text != text.lstrip() else "end"))
+    if "  " in text.strip():
+        said.append("two spaces in a row")
+    said += sorted({what for c, what in INVISIBLE.items() if c in text.strip()})
+    return ", ".join(said)
+
+
+@check(id="names.spaces", category="F", scope="package",
+       confirm=lambda vs: f"menu names of {len(vs)} files without stray spaces",
+       title="Names have no stray spaces",
+       classification="Names / Records / Spaces and invisible characters",
+       what="the family, style and full names (IDs 1, 2, 4, 16, 17, 21, 22) have no space at the start or the end, no two spaces in a row and no "
+            "invisible characters, and no family is spelled in two ways that differ only in spaces, hyphens or case",
+       basis="Menus group styles by the exact text of the family name: “Acme Sans” and “Acme Sans ” are two families that look like one.",
+       fix="Correct the name in the source (it usually comes from a pasted text) and export every style again.", severity="high",
+       symptoms=("Font menus: the family falls apart into two entries with the same name",))
+def spaces(views, ctx=None):
+    vs = [v for v in views if v.ok and installable(v)]
+    for v in vs:
+        found = [(i, v.names[i], why) for i in ("1", "2", "4", "16", "17", "21", "22") if v.names.get(i) and (why := _space_trouble(v.names[i]))]
+        if found:
+            shown = "; ".join(f"ID {i} {_quote(_visible(text))}: {why}" for i, text, why in found)
+            yield Hit(key="stray spaces in names", files=[v.rel], measured=shown, expected="single spaces inside, none around",
+                      summary=f"{found[0][2]} in the name {_quote(_visible(found[0][1]))}")
+    spelled = defaultdict(lambda: defaultdict(list))
+    for v in vs:
+        family = " ".join(v.family.split())
+        spelled[family_key(family)][family].append(v)
+    for ways in spelled.values():
+        if len(ways) > 1:
+            common = max(ways, key=lambda k: len(ways[k]))
+            yield Hit(key=f"{_quote(common)} is spelled in {len(ways)} ways", files=files_of([v for k, us in ways.items() if k != common for v in us]),
+                      measured=", ".join(f"{_quote(k)} × {len(us)}" for k, us in sorted(ways.items(), key=lambda kv: -len(kv[1]))), expected=_quote(common), severity="medium", action="confirm",
+                      summary="one family is spelled in several ways: " + ", ".join(_quote(k) for k in ways))
+
+
+def _visible(text):
+    """The name with what cannot be seen in it made visible."""
+    out = re.sub("^ +| +$|  +", lambda m: "␣" * len(m[0]), text)
+    return "".join("⍽" if c in INVISIBLE else c for c in out)
+
+
 @check(id="names.postscript", confirm=lambda vs: f"{len(vs)} PostScript names, the longest {max(len(v.names.get('6') or '') for v in vs)} characters", category="F", scope="file", applies=installable,
        title="PostScript name is valid",
        classification="Names / PostScript name / Characters and length",
@@ -363,7 +413,7 @@ def mac_mirror(v):
        fix="Export every style from the same source state.", severity="low", action="confirm")
 def family_consistent(group):
     if len(group) < 2:
-        return
+        raise NotAsked
     fields = {"ID 16 / ID 1 family": lambda v: v.names.get("16") or v.names.get("1"),
               "ID 5 version": lambda v: (v.names.get("5") or "").split(";")[0],
               "vendor ID": lambda v: v.style.get("vendor"),

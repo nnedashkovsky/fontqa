@@ -20,11 +20,13 @@ sources:
 
 Windows and Office use these bits to decide whether a font can show a piece of text, and to choose fallback fonts. A bit that is off for a block the font covers can make Office pick another font for that text; a bit that is on for a block the font does not cover can make the system choose this font and then show missing characters.
 
-In practice programs look at the characters themselves first, so a difference is **Harmless**. Some clients ask for certain bits to be off on purpose.
+In practice programs look at the characters themselves first, so a difference is **Harmless**. Some clients ask for certain bits to be off on purpose. One difference is a question: a whole script the font was drawn for and does not declare.
 
 ## How it is checked
 
 fontTools computes the bits from the font's characters. The font's own bits are compared with them, and the finding lists bits that are **off but used** and **on but unused**.
+
+When the bit of a script with thirty letters or more is off (Cyrillic in a Cyrillic font), the finding is **Confirm**.
 
 ## When it does not apply
 
@@ -39,5 +41,6 @@ Let the export compute the bits from the character set — editors do this by de
 | Bit | Block | In the font | |
 |---|---|---|---|
 | 9 | Cyrillic | on, 66 Cyrillic characters | good |
-| 62 | Alphabetic Presentation Forms | off, but ﬁ ﬂ are there | Confirm |
-| 60 | Private Use Area | on, no PUA characters | Confirm |
+| 9 | Cyrillic | off, 66 Cyrillic characters | worth a look |
+| 62 | Alphabetic Presentation Forms | off, but ﬁ ﬂ are there | harmless |
+| 60 | Private Use Area | on, no PUA characters | harmless |

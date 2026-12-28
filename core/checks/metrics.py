@@ -12,7 +12,7 @@ from collections import defaultdict
 
 from fontTools.ttLib.tables.O_S_2f_2 import intersectUnicodeRanges
 
-from . import Hit, check, files_of, installable, static
+from . import Hit, NotAsked, check, files_of, installable, static
 from ..figures import CANDIDATES, place
 from ..fontview import glyph_label
 from .names import WEIGHT_WORDS, WIDTH_WORDS, style_words
@@ -80,7 +80,7 @@ def width_class(v):
 def family_vertical(group):
     """What counts is the line each system builds from the values; a stored number no system reads is only noted."""
     if len(group) < 2:
-        return
+        raise NotAsked
     moved = False
     for system, get in (("macOS", _mac_line), ("Windows", _windows_line)):
         lines = {v.rel: get(v) for v in group}
@@ -264,6 +264,11 @@ def x_cap_height(v):
                       summary=f"{where} {label} {stated}, glyph {chr(cp)} reaches {round(b[3])}")
 
 
+SCRIPT_BITS = {0: ("Latn", "Latin"), 7: ("Grek", "Greek"), 9: ("Cyrl", "Cyrillic"), 10: ("Armn", "Armenian"), 11: ("Hebr", "Hebrew"), 13: ("Arab", "Arabic"),
+               15: ("Deva", "Devanagari"), 16: ("Beng", "Bengali"), 24: ("Thai", "Thai"), 26: ("Geor", "Georgian"), 49: ("Hira", "Hiragana"),
+               50: ("Kana", "Katakana"), 56: ("Hang", "Hangul"), 59: ("Hani", "Han")}
+
+
 @check(id="os2.unicode_ranges", category="F", scope="file",
        title="Unicode range bits match the character set",
        classification="Table values / OS/2 / ulUnicodeRange",
@@ -277,8 +282,11 @@ def unicode_ranges(v):
     missing, extra = sorted(want - have), sorted(have - want)
     if missing or extra:
         parts = ([f"off but used: {missing}"] if missing else []) + ([f"on but unused: {extra}"] if extra else [])
-        yield Hit(key="range bits differ from cmap", measured="; ".join(parts), expected=f"bits {sorted(want)}",
-                  summary="ulUnicodeRange " + "; ".join(parts))
+        counts = v.facts["glyphs"]["scripts"]
+        hidden = [name for bit, (code, name) in SCRIPT_BITS.items() if bit in missing and counts.get(code, 0) >= 30]
+        yield Hit(key="a script of the font is not declared" if hidden else "range bits differ from cmap", measured="; ".join(parts), expected=f"bits {sorted(want)}",
+                  action="confirm" if hidden else None,
+                  summary=(f"{', '.join(hidden)} is in the font but not declared: " if hidden else "") + "ulUnicodeRange " + "; ".join(parts))
 
 
 @check(id="os2.codepage_ranges", category="F", scope="file",
@@ -321,6 +329,96 @@ def italic(v):
         if abs(caret + angle) > 1:
             yield Hit(key="caret slope ≠ italic angle", measured=f"caret {caret:.1f}°, angle {angle}°",
                       expected=f"caret {-angle}°", summary=f"caret slope {caret:.1f}° vs italic angle {angle}°")
+    if run and rise and not angle and not v.italic:
+        yield Hit(key="the caret slopes in an upright font", measured=f"caret {math.degrees(math.atan2(run, rise)):.1f}°, italicAngle 0", expected="caret 0°",
+                  summary=f"the caret slopes by {math.degrees(math.atan2(run, rise)):.1f}° in an upright font")
+
+
+def has_os2(v):
+    return not v.is_source and "OS/2" in (v.facts.get("tables") or ())
+
+
+@check(id="os2.decoration", category="F", scope="file", applies=has_os2,
+       confirm=lambda vs: f"underline, strikeout, superscript and subscript have sizes in {len(vs)} files",
+       title="Underline, strikeout and superscript have a size",
+       classification="Table values / OS/2, post / Underline, strikeout, superscript",
+       what="the thickness of the underline and the strikeout and the size of superscript and subscript are not zero",
+       basis="Applications draw these lines and shrink these letters by the numbers in post and OS/2. A zero means no line at all, or letters "
+             "without a size; some programs fall back to a guess, others draw nothing.",
+       fix="Set the values in the source, or remove the custom parameter so that the export fills them in.", severity="medium", action="confirm",
+       symptoms=("Word, browsers: underlined or struck text shows no line, or a hairline",))
+def decoration(v):
+    o, zero = v.font["OS/2"], []
+    if v.facts["metrics"]["underline"][1] <= 0:
+        zero.append("underline thickness")
+    if o.yStrikeoutSize <= 0:
+        zero.append("strikeout thickness")
+    if min(o.ySuperscriptXSize, o.ySuperscriptYSize) <= 0:
+        zero.append("superscript size")
+    if min(o.ySubscriptXSize, o.ySubscriptYSize) <= 0:
+        zero.append("subscript size")
+    if zero:
+        yield Hit(key="a size of zero", measured=", ".join(f"{z} 0" for z in zero), expected="a size", summary=f"{', '.join(zero)}: zero")
+
+
+def _one_width(v):
+    """(share of the letters and figures that have the most common width, how many there are, that width)."""
+    from collections import Counter
+    widths = [v.widths[g] for cp, g in v.cmap.items() if cp < 0x2000 and unicodedata.category(chr(cp))[0] in "LN" and v.widths.get(g)]
+    if not widths:
+        return 0, 0, 0
+    width, n = Counter(widths).most_common(1)[0]
+    return n / len(widths), len(widths), width
+
+
+@check(id="post.fixed_pitch", category="F", scope="file", applies=has_os2,
+       title="The monospaced flag tells the truth",
+       classification="Table values / post, OS/2 / isFixedPitch, PANOSE",
+       what="isFixedPitch and the PANOSE proportion say “monospaced” when the letters have one width, and only then",
+       basis="Editors and terminals list only fonts marked as monospaced; a proportional font marked so is set in cells of one width, "
+             "in Windows consoles and in some PDF viewers.",
+       fix="Set isFixedPitch (Glyphs: the isFixedPitch parameter) and the fourth PANOSE number (9 for monospaced) to match the widths.", severity="medium", action="confirm",
+       symptoms=("Code editors, terminals: the font is missing from the list, or letters stand far apart",))
+def fixed_pitch(v):
+    share, count, width = _one_width(v)
+    if count < 20:
+        return
+    mono, said = share >= 0.95, bool(v.style.get("fixed_pitch"))
+    if share >= 0.8 and not mono:  # a handful of odd widths: neither answer would be a mistake
+        return
+    if said != mono:
+        yield Hit(key="isFixedPitch is on in a proportional font" if said else "isFixedPitch is off in a monospaced font",
+                  measured=f"isFixedPitch {int(said)}, {'one width' if mono else 'many widths'}", expected=f"isFixedPitch {int(mono)}",
+                  summary="marked as monospaced, but the letters have many widths" if said else f"the letters have one width ({width}), but the font is not marked as monospaced")
+    panose = v.facts["metrics"].get("panose") or [0] * 10
+    if panose[0] == 2 and (panose[3] == 9) != mono and not (mono and not panose[3]):  # 0 means “any”: nothing is claimed
+        yield Hit(key="PANOSE proportion against the widths", measured=f"PANOSE proportion {panose[3]}, {'one width' if mono else 'many widths'}",
+                  expected="9 (monospaced)" if mono else "anything but 9", severity=None if panose[3] == 9 else "low",
+                  summary=f"PANOSE says {'monospaced' if panose[3] == 9 else 'proportional'}, the widths say the opposite")
+
+
+OLD_AVERAGE = dict(zip("abcdefghijklmnopqrstuvwxyz ", (64, 14, 27, 35, 100, 20, 14, 42, 63, 3, 6, 35, 20, 56, 56, 17, 4, 49, 56, 71, 31, 10, 18, 3, 18, 2, 166)))
+
+
+@check(id="os2.average_width", category="F", scope="file", applies=has_os2,
+       title="The average width is that of the glyphs",
+       classification="Table values / OS/2 / xAvgCharWidth",
+       what="xAvgCharWidth is within 40 % of the average the glyphs give",
+       basis="OpenType spec, OS/2.xAvgCharWidth: the average of all non-zero widths (up to version 2: a weighted average of a–z and space). Windows "
+             "programs take it for column widths, tabs and form fields.",
+       fix="Let the export calculate it: remove the custom value.", severity="low", action="confirm")
+def average_width(v):
+    stated = v.font["OS/2"].xAvgCharWidth
+    widths = [w for w in v.widths.values() if w > 0]
+    if not widths:
+        return
+    counted = [sum(widths) / len(widths)]
+    letters = [v.widths.get(v.cmap.get(ord(c))) for c in OLD_AVERAGE]
+    if all(letters):
+        counted.append(sum(w * k for w, k in zip(letters, OLD_AVERAGE.values())) / 1000)
+    if min(abs(stated - c) / c for c in counted) > 0.4:
+        yield Hit(key="average width far off", measured=f"{stated}, the glyphs give {counted[0]:.0f}", expected=f"about {counted[0]:.0f}",
+                  summary=f"xAvgCharWidth is {stated}, the glyphs give {counted[0]:.0f}")
 
 
 @check(id="post.format", category="F", scope="file", applies=lambda v: v.lineage == "Web" and v.facts.get("outline") == "glyf",

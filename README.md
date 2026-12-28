@@ -1,6 +1,6 @@
 # Font QA
 
-Inspection of fonts and font sources in the browser. Drop fonts, UFO sources or a whole delivery folder on the page: it lists what you got, checks it and writes a report in HTML, xlsx and JSON. Drop the previous build too, and it tells what changed. There are 83 checks: 71 for built fonts, 12 for sources only.
+Inspection of fonts and font sources in the browser. Drop fonts, UFO sources or a whole delivery folder on the page: it lists what you got, checks it and writes a report in HTML, xlsx and JSON. Drop the previous build too, and it tells what changed. There are 102 checks: 90 for built fonts, 12 for sources only.
 
 **Fonts never leave your machine.** The checks are Python (fontTools) running inside the browser through Pyodide; nothing is uploaded.
 
@@ -53,8 +53,8 @@ Not compared: contextual and vertical kerning, the contexts of substitutions, hi
 
 Choose a level before the run:
 
-- **Designer** — what concerns the drawing: character set and languages, outlines, metrics and kerning, OpenType features, family tests, everything about sources (39 checks).
-- **Engineer** — everything, including what concerns the file: font tables and names, validators (OTS, Font Bakery), lineages, variable-font tables, release readiness and the menu simulation (all 83 checks). The report also shows how each check measures.
+- **Designer** — what concerns the drawing: character set and languages, outlines, metrics and kerning, OpenType features, family tests, everything about sources (51 checks).
+- **Engineer** — everything, including what concerns the file: font tables and names, validators (OTS, Font Bakery), lineages, variable-font tables, release readiness and the menu simulation (all 102 checks). The report also shows how each check measures.
 
 In the terminal: `./check.sh inspect … --level designer` (the default is `engineer`). The Rules page switches between the two levels.
 
@@ -79,19 +79,23 @@ The same finding in ten files is one row with the file list. Each row says what 
 
 ## What is checked
 
-- **Names:** the GDI name length (31), RIBBI and style bits, WWS names, localized records, unique names (ID 25 and PostScript names of instances too), required records, version, Mac records, family consistency, the `meta` table.
-- **Table values:** weight and width classes against style names, vertical metrics across the family, clipping by win metrics, line spacing on Mac and Windows, USE_TYPO_METRICS, x-height and cap height against the drawn glyphs, Unicode and code page bits, slant and caret, hinting.
-- **Character set:** the same set in every style, the Western European store minimum, `.notdef`, empty mapped glyphs, space widths, zero-width marks, tabular figures, widths that differ by 1–2 units between styles.
-- **Outlines:** zero-length segments, nodes on extremes, fractional coordinates in CFF.
-- **OpenType:** scripts registered in GSUB/GPOS, unreachable glyphs, kerning pairs hidden behind an earlier subtable, a legacy `kern` table for Word, `aalt` coverage, `mark`.
+- **Names:** the GDI name length (31), RIBBI and style bits, WWS names, localized records, unique names (ID 25 and PostScript names of instances too), required records, version, Mac records, stray spaces, family consistency, the `meta` table.
+- **Table values:** weight and width classes against style names, vertical metrics across the family, clipping by win metrics, line spacing on Mac and Windows, USE_TYPO_METRICS, x-height and cap height against the drawn glyphs, Unicode and code page bits, slant and caret, underline and strikeout, the monospaced flag, the average width, hinting, tables one style lacks.
+- **Character set:** the same set in every style, both cases of every letter, the Western European store minimum, `.notdef`, empty mapped glyphs, letters with the accent or the code of another one, space widths, letters without a width, zero-width marks, tabular figures, widths that differ by 1–2 units between styles, stored side bearings.
+- **Outlines:** filled counters and gaps, overlaps, doubled and hidden contours, specks, zero-length segments, nodes on extremes, fractional coordinates in CFF, a glyph with the drawing of another style.
+- **OpenType:** kerning and features of a style against the rest of the family, scripts registered in GSUB/GPOS, figures and small caps left out of a feature, ligatures that never apply, unreachable glyphs, kerning pairs hidden behind an earlier subtable, a legacy `kern` table for Word, `aalt` coverage, `mark` and letters without anchors.
 - **Validators:** OTS (the browser itself) and, optionally, Font Bakery (universal profile).
 - **Release:** formats, file name = PostScript name, copyright and license, version.
-- **Variable fonts:** the default instance name, unique instance names, STAT, HVAR, master compatibility, and every named instance against the static font of the same style (widths, bounds, kerning shaped by HarfBuzz).
+- **Variable fonts:** the axes and their limits, the default instance name, unique instance names and the weights they stand at, STAT, HVAR against the outlines, letters that do not change, master compatibility, and every named instance against the static font of the same style (widths, bounds, kerning shaped by HarfBuzz).
 - **Font lines:** copies of one style in App / Desktop / Web, TTF / WOFF / WOFF2 share the glyph set, cmap, widths, outlines, metrics and layout behaviour.
 
 - **Sources:** glyph files, font info, feature code, components, codes, kerning pairs and groups, anchors, open contours, fractional values, the designspace, compatibility and interpolation of the masters.
 
 Each check lives in `core/checks/` with its category, basis and fix next to the code.
+
+### How well it finds things
+
+`tests/faults.py` plants 84 defects into a family, one at a time (a black counter, a lost kerning pair, ь in the place of ъ, a space at the end of the family name), and counts the ones a report asks about: `python tests/faults.py Acme-*.ttf --style Bold` does it with copies of your own fonts. `tests/corpus.py` is the other half: how much the rules say about fonts that are fine. The CHANGELOG gives both numbers when the rules change. What is known to be missed is written next to each defect.
 
 ## Run locally
 

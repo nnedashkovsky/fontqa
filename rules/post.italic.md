@@ -32,6 +32,7 @@ Three things describe how slanted a font is, and they must agree:
 1. An italic font with italic angle 0 → **Confirm** (some italics are upright by design).
 2. A font with an italic angle but no italic bit (and no oblique bit) → **medium, Confirm**.
 3. The caret angle computed from rise and run must match the italic angle within **1°**.
+4. A caret that slopes in a font without an italic angle and without the italic bit is reported too.
 
 ## When it does not apply
 
@@ -48,3 +49,4 @@ Set the italic angle in the source masters; the export derives the caret from it
 | Italic | on | −12 | 12° | good |
 | Italic | on | 0 | upright | Confirm |
 | Italic | on | −12 | upright | bad: the cursor does not slant |
+| Regular | off | 0 | 11° | bad: a slanted cursor in upright text |

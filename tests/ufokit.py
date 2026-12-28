@@ -10,7 +10,7 @@ import zipfile
 import fontkit as fk
 
 ACUTE = 0x301
-MARKED = (0x41, 0x45, 0x4F, 0x61, 0x65, 0x6F)
+MARKED = tuple(map(ord, "AEIOUaeiou"))
 COMPOSED = {0xC1: 0x41, 0xC9: 0x45, 0xD3: 0x4F, 0xE1: 0x61, 0xE9: 0x65, 0xF3: 0x6F}
 FEA = "feature ss01 {\n  sub uni0041 by uni0041.ss01;\n} ss01;\n"
 
@@ -30,7 +30,7 @@ def glyphs(left=50, right=550, chars=None):
         elif cp in COMPOSED:
             g["components"] = [(fk.gname(COMPOSED[cp]), {}), (fk.gname(ACUTE), {"xOffset": 300, "yOffset": -10 if cp < 0xE0 else -200})]
         elif cp not in fk.BLANK:
-            g["contours"] = [rect(left, 0, right, fk.height(cp))]
+            g["contours"] = [rect(left, 0, right, fk.height(cp))] + [rect(*accent) for accent in fk.accents(cp)]
             if cp in MARKED:
                 g["anchors"] = [("top", 300, fk.height(cp))]
     out["uni0041.ss01"] = dict(width=fk.WIDTH, contours=[rect(left, 0, right)])

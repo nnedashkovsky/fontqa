@@ -3,11 +3,13 @@
 No font files live in the repository. `build()` writes a small font with the
 Western European set, drawn as boxes, whose tables satisfy every check; each
 test then breaks one thing (a name, a width, a bit) and expects one check to
-fire. The fonts are not meant to be looked at.
+fire. The fonts are not meant to be looked at: a letter is a box, heavier with
+the weight, with one more box for each accent.
 """
 
 import os
 import sys
+import unicodedata
 from array import array
 
 from fontTools.fontBuilder import FontBuilder
@@ -18,7 +20,8 @@ from fontTools.ttLib import newTable
 from fontTools.ttLib.tables import ttProgram
 
 UPM, CAP, XH, ASC, DESC, GAP = 1000, 700, 500, 800, -200, 200
-WIDTH, SPACE = 600, 300
+WIDTH, SMALL, SPACE = 600, 500, 300
+WEIGHTS = {"Light": 300, "Regular": 400, "Medium": 500, "SemiBold": 600, "Bold": 700, "Black": 900}
 BLANK = {0x20, 0xA0, 0xAD}
 
 
@@ -33,16 +36,43 @@ def gname(cp):
     return "space" if cp == 0x20 else f"uni{cp:04X}"
 
 
-def box(pen, top, left=50, right=550, bottom=0):
+def box(pen, top, left=50, right=550, bottom=0, lean=0):
     pen.moveTo((left, bottom))
-    pen.lineTo((left, top))
-    pen.lineTo((right, top))
+    pen.lineTo((left + lean, top))
+    pen.lineTo((right + lean, top))
     pen.lineTo((right, bottom))
     pen.closePath()
 
 
 def height(cp):
     return XH if chr(cp).islower() else CAP
+
+
+def advance_of(cp):
+    return SPACE if cp in BLANK else SMALL if chr(cp).islower() else WIDTH
+
+
+def accents(cp):
+    """[(left, bottom, right, top)]: a box for each accent of the letter, of a width no other accent has."""
+    middle, out = advance_of(cp) // 2, []
+    for mark in map(ord, unicodedata.normalize("NFD", chr(cp))[1:]):
+        half, below = 20 + 2 * (mark % 64), 0x316 <= mark < 0x334
+        out.append((middle - half, -80 if below else height(cp) + 20, middle + half, -20 if below else height(cp) + 80))
+    return out
+
+
+def letter(cp, weight=400, lean=0):
+    """function(pen) that draws a character."""
+    def draw(pen):
+        grow = round((weight - 400) / 15)
+        box(pen, height(cp), 50 - grow, advance_of(cp) - 50 + grow, lean=lean)
+        for left, bottom, right, top in accents(cp):
+            box(pen, top, left, right, bottom, lean)
+    return draw
+
+
+def weight_of(style):
+    return next((w for k, w in WEIGHTS.items() if k in style), 400)
 
 
 def build(path, family="Test Sans", style="Regular", *, chars=None, widths=None, empty=(), shapes=None,
@@ -71,7 +101,7 @@ def build(path, family="Test Sans", style="Regular", *, chars=None, widths=None,
             return widths[key]
         if name in widths:
             return widths[name]
-        return SPACE if key in BLANK else WIDTH
+        return advance_of(key)
 
     metrics, tops = {".notdef": WIDTH}, {".notdef": CAP}
     for c in chars:
@@ -87,6 +117,8 @@ def build(path, family="Test Sans", style="Regular", *, chars=None, widths=None,
             shapes[key](pen)
         elif name in shapes:
             shapes[name](pen)
+        elif tops[name] is not None and key in cmap:
+            letter(key, weight_of(style), 30 if italic else 0)(pen)
         elif tops[name] is not None:
             box(pen, tops[name])
 
@@ -105,7 +137,7 @@ def build(path, family="Test Sans", style="Regular", *, chars=None, widths=None,
     else:
         glyphs = {}
         for name in order:
-            pen = TTGlyphPen(None)
+            pen = TTGlyphPen(dict.fromkeys(order))  # the names are enough for components
             draw(name, pen)
             glyphs[name] = pen.glyph()
         fb.setupGlyf(glyphs)
@@ -133,10 +165,10 @@ def build(path, family="Test Sans", style="Regular", *, chars=None, widths=None,
     sel = 0x80 | (0x20 if bold and ribbi else 0) | (0x01 if italic and ribbi else 0)
     if not (sel & 0x21):
         sel |= 0x40
-    weight = {"Light": 300, "Regular": 400, "Medium": 500, "Bold": 700, "Black": 900}
     fields = dict(sTypoAscender=ASC, sTypoDescender=DESC, sTypoLineGap=GAP, usWinAscent=ASC, usWinDescent=-DESC,
-                  sxHeight=XH, sCapHeight=CAP, achVendID="TEST", fsSelection=sel, version=4, usWidthClass=5,
-                  usWeightClass=next((w for k, w in weight.items() if k in style), 400))
+                  sxHeight=XH, sCapHeight=CAP, achVendID="TEST", fsSelection=sel, version=4, usWidthClass=5, yStrikeoutPosition=300, yStrikeoutSize=50,
+                  ySuperscriptXSize=650, ySuperscriptYSize=600, ySuperscriptYOffset=350, ySubscriptXSize=650, ySubscriptYSize=600, ySubscriptYOffset=75,
+                  usWeightClass=weight_of(style))
     fields.update(os2 or {})
     fb.setupOS2(**fields)
     fb.setupPost(keepGlyphNames=post_names, underlinePosition=-100, underlineThickness=50)
@@ -180,25 +212,21 @@ def family(folder, styles=("Regular", "Bold"), name="Test Sans", web=True, line=
     return out
 
 
-def bold_box(pen, top=CAP):
-    box(pen, top, left=30, right=570)
-
-
-def variable(folder, name="Test Var", line="App", statics=True, mutate=None, bold_shapes=None, static_bold=None, feas=(None, None)):
+def variable(folder, name="Test Var", line="App", statics=True, mutate=None, bold_shapes=None, static_bold=None, feas=(None, None),
+             master=None, instances=(("Regular", 400), ("Bold", 700))):
     """A weight-axis variable font (Regular 400 … Bold 700) with its two statics in <line>/.
 
-    The Bold master is drawn wider; the static Bold is the same drawing, so the
+    The boxes of the Bold master are wider, as in the static Bold, so the
     instances match the statics. `bold_shapes` redraws glyphs of the Bold master only;
     `static_bold` passes extra build() arguments to the static Bold; `feas` are the feature codes of the two masters.
+    `master(path, style)` builds the masters some other way (tests/sketch.py does).
     """
     from fontTools import varLib
     from fontTools.designspaceLib import (AxisDescriptor, AxisLabelDescriptor, DesignSpaceDocument,
                                           InstanceDescriptor, SourceDescriptor)
-    chars = western()
-    bold = {c: (lambda pen, c=c: bold_box(pen, height(c))) for c in chars if c not in BLANK}
     masters = os.path.join(folder, "_masters")
-    reg = build(os.path.join(masters, "Regular.ttf"), name + " VF", "Regular", fea=feas[0])
-    bd = build(os.path.join(masters, "Bold.ttf"), name + " VF", "Bold", shapes={**bold, **(bold_shapes or {})}, fea=feas[1])
+    make = master or (lambda path, style: build(path, name + " VF", style, **(dict(shapes=bold_shapes, fea=feas[1]) if style == "Bold" else dict(fea=feas[0]))))
+    reg, bd = (make(os.path.join(masters, f"{style}.ttf"), style) for style in ("Regular", "Bold"))
     ds = DesignSpaceDocument()
     ds.formatVersion = "5.0"  # axis labels (STAT) are a format 5 feature
     axis = AxisDescriptor()
@@ -210,7 +238,7 @@ def variable(folder, name="Test Var", line="App", statics=True, mutate=None, bol
         src = SourceDescriptor()
         src.path, src.location = path, {"Weight": value}
         ds.addSource(src)
-    for style, value in (("Regular", 400), ("Bold", 700)):
+    for style, value in instances:
         inst = InstanceDescriptor()
         inst.familyName, inst.styleName, inst.location = name + " VF", style, {"Weight": value}
         inst.postScriptFontName = (name + "VF-" + style).replace(" ", "")
@@ -218,7 +246,7 @@ def variable(folder, name="Test Var", line="App", statics=True, mutate=None, bol
     font, _, _ = varLib.build(ds)
     from fontTools.otlLib.builder import buildStatTable
     buildStatTable(font, [dict(tag="wght", name="Weight", values=[
-        dict(value=400, name="Regular", flags=0x2), dict(value=700, name="Bold")])], elidedFallbackName=2)
+        dict(value=value, name=style, flags=0x2 if style == "Regular" else 0) for style, value in instances])], elidedFallbackName=2)
     ps = (name + "VF").replace(" ", "")
     for nid, text in ((3, f"1.000;TEST;{ps}"), (4, name + " VF"), (6, ps)):
         set_name(font, nid, text)
@@ -230,7 +258,7 @@ def variable(folder, name="Test Var", line="App", statics=True, mutate=None, bol
     import shutil
     shutil.rmtree(masters)
     if statics:
-        out += family(folder, name=name, line=line, per_style={"Bold": dict({"shapes": bold}, **(static_bold or {}))})
+        out += family(folder, name=name, line=line, per_style={"Bold": static_bold or {}})
     return out
 
 

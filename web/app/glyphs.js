@@ -106,7 +106,7 @@ function big(g, ix) {
 /* findings of the last report that name this glyph in a file of this style */
 function findingsOf(name, ix) {
   const issues = state.report && state.report.issues ? state.report.issues.issues : [];
-  return issues.filter((i) => i.copy && i.files.includes(bench.path) && glyphNames(i.copy.text, ix).includes(name));
+  return issues.filter((i) => i.copy && i.files.includes(bench.path) && glyphNames(i.copy.text, ix, true).includes(name));
 }
 
 $("#gl-q").oninput = () => { shown = PAGE; clearTimeout(timer); timer = setTimeout(drawGlyphs, 200); };

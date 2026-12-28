@@ -13,6 +13,7 @@ on the light caches (cmap, widths). Every (check, file) pair ends with a status
 
 import datetime
 import json
+import re
 import inspect as pyinspect  # stdlib; this module is core.inspection
 from collections import Counter, defaultdict
 
@@ -20,7 +21,7 @@ from . import VERSION, inventory, rules
 from . import external as ext
 from . import figures
 from . import tracks
-from .checks import CATEGORIES, REGISTRY, families, in_level, load_all, preset_prefixes, suits
+from .checks import CATEGORIES, REGISTRY, NotAsked, families, in_level, load_all, preset_prefixes, suits
 from .fontview import FontView, assign_outline_keys
 
 ACTION_ORDER = {"fix": 0, "confirm": 1, "ok": 2}
@@ -76,6 +77,10 @@ def run(paths, profile="release", ots=None, fontbakery=None, font_json=None, fac
         return performed(c) and in_context[c.id]
 
     def record(c, hs, files_default, members):
+        if hs is NotAsked:
+            for rel in members:
+                status[c.id].setdefault(rel, "n/a")
+            return
         worst = None
         hit_files = set()
         for h in hs:
@@ -94,6 +99,8 @@ def run(paths, profile="release", ots=None, fontbakery=None, font_json=None, fac
     def safe(c, fn, *args):
         try:
             return list(fn(*args))
+        except NotAsked:
+            return NotAsked
         except Exception as exc:  # a broken check must not hide the others
             errors.append({"check": c.id, "error": f"{type(exc).__name__}: {exc}"[:300]})
             return None
@@ -101,6 +108,7 @@ def run(paths, profile="release", ots=None, fontbakery=None, font_json=None, fac
     # ---- file and outline checks, one font at a time
     file_checks = [c for c in checks if c.scope == "file"]
     outline_checks = [c for c in checks if c.scope == "outline"]
+    measured_early = [c for c in checks if c.scope == "family" and c.prepare]
     sharing = defaultdict(list)
     assign_outline_keys(views)
     # a variable font never shares its group with a static one, even when the default master's
@@ -143,6 +151,12 @@ def run(paths, profile="release", ots=None, fontbakery=None, font_json=None, fac
         elif not v.ok:
             for c in outline_checks:
                 status[c.id][v.rel] = "n/a"
+        for c in measured_early:  # what a family check compares is measured now, while the font is open
+            if runs(c) and c.applicable(v):
+                try:
+                    c.prepare(v)
+                except Exception:  # the check meets the same error later and reports it
+                    pass
         v.release()
 
     # ---- family and package checks on the light caches
@@ -233,18 +247,18 @@ def _aggregate(hits, today):
         action = min((h.action or c.action for h, _ in hs), key=ACTION_ORDER.get)
         severity = min((h.severity or c.severity for h, _ in hs), key=SEVERITY_ORDER.get)
         judgment = next((h.judgment for h, _ in hs if h.judgment), None) or ("△" if action == "confirm" and c.judgment == "×" else c.judgment)
-        measured = {str(h.measured) for h, _ in hs}
+        measured = {_one(str(h.measured)) for h, _ in hs}
         by_file = {}
         if len(measured) > 1:
             for h, fs in hs:
                 for f in fs:
-                    by_file[f] = str(h.measured)
+                    by_file[f] = _one(str(h.measured))
         glyphs = []
         for h, _ in hs:
             for gl in h.glyphs:
                 if gl not in glyphs:
                     glyphs.append(gl)
-        summaries = {h.summary[:1].upper() + h.summary[1:] for h, _ in hs}
+        summaries = {_sentence(h.summary) for h, _ in hs}
         rows.append({
             "key": f"{cid}|{key}",
             "check": cid,
@@ -253,7 +267,7 @@ def _aggregate(hits, today):
             "cause": tracks.of(cid)[1],
             "classification": c.classification,
             "title": c.title,
-            "summary": next(iter(summaries)) if len(summaries) == 1 else f"{key[0].upper()}{key[1:]} ({len(files)} files)",
+            "summary": next(iter(summaries)) if len(summaries) == 1 else f"{_sentence(key)} ({len(files)} files)",
             "action": action,
             "severity": severity,
             "judgment": judgment,
@@ -290,6 +304,25 @@ def _aggregate(hits, today):
                              "status": "predicted", "screenshot": ""})
             r["symptoms"].append(sid)
     return rows, symptoms
+
+
+ONE = re.compile(r"(?<![\d.,…–-])1 (characters? pair|advance width|glyph outline|named instance|encoded glyph|combining mark|[a-z]+?)s\b(?: (have|are|do|cannot|use|give)\b)?")
+SINGULAR = {"have": " has", "are": " is", "do": " does", "use": " uses", "give": " gives", "cannot": " cannot"}
+
+
+def _one(text):
+    """1 glyphs have -> 1 glyph has: the number is only known here."""
+    return ONE.sub(lambda m: f"1 {m[1]}{SINGULAR.get(m[2], '')}", text)
+
+
+def _sentence(text):
+    """With a capital at the start, unless it starts with something written as it is: a character (é, and not É), a name
+    (xAvgCharWidth, uni0410, zero.tf, .notdef), an item of a list (grad: …)."""
+    text = _one(text)
+    first = text.split(" ", 1)[0]
+    word = first.split("-", 1)[0]  # Non-RIBBI, but uni0410
+    named = len(first) < 2 or first[-1] in ":,;" or any(c in "._" for c in first) or any(c.isupper() or c.isdigit() for c in word[1:])
+    return text if named or not first[0].isalpha() else text[:1].upper() + text[1:]
 
 
 def _menus(views, issues, generic, ran):
