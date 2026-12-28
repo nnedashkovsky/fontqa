@@ -20,6 +20,7 @@ from collections import Counter, defaultdict
 from . import VERSION, decisions, history, inventory, limits, rules, snapshot
 from . import external as ext
 from . import figures
+from . import odd
 from . import tracks
 from .checks import CATEGORIES, REGISTRY, NotAsked, families, in_level, load_all, preset_prefixes, suits
 from .fontview import FontView, assign_outline_keys
@@ -201,6 +202,7 @@ def run(paths, profile="release", ots=None, fontbakery=None, font_json=None, fac
         stage("collecting findings")
     issues, symptoms = _aggregate(hits, today)
     by_view, title = {v.rel: v for v in views}, inv["title"]
+    apart = odd.table(issues, views, status)
     for i in issues:
         i["about"] = decisions.about(i.pop("_hits"), by_view, title)
     if stage:
@@ -234,6 +236,7 @@ def run(paths, profile="release", ots=None, fontbakery=None, font_json=None, fac
         "categories": CATEGORIES,
         "checks": [_check_meta(c, status, performed(c)) for c in checks],
         "issues": issues,
+        "odd": apart,
         "symptoms": symptoms,
         "external": ext.detect(views),
         "not_verified": ext.not_verified(level, preset, len(checks) < len(available), {"fontbakery": bool(fontbakery), "sources": any(v.is_source for v in views)}),

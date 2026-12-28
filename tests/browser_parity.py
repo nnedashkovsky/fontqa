@@ -66,7 +66,8 @@ async ([rel, level]) => {
 BENCH_TEXT = "AVATAR To 0123 A\u0301 fi \U0001f600V"
 BENCH = [("index", {}), ("features", {}), ("samples", {}), ("glyph", {"name": 0x41}), ("kerning", {"text": BENCH_TEXT}),
          ("feature_rows", {"tag": "tnum"}), ("before_after", {"text": BENCH_TEXT, "tag": "tnum"}), ("line", {"text": BENCH_TEXT}),
-         ("outlines", {"names": [0x41, 0x56]}), ("hidden_pairs", {})]
+         ("outlines", {"names": [0x41, 0x56]}), ("hidden_pairs", {}),
+         ("beside", {"items": [{"of": [0x41], "how": ""}, {"of": [0x54, 0x6F], "how": "kern"}, {"of": [0x41, 0x301], "how": "set"}, {"of": [0x416], "how": ""}]})]
 BENCH_IN_PAGE = """
 async ([rel, asks]) => {
   const c = window.checker, facts = c.state.results.inventory.files.find((f) => f.path === rel), out = [];
@@ -90,7 +91,7 @@ def bench_differences(page, paths):
         glyph = bench._open(path, facts).view.cmap.get  # names differ from font to font
         asks = [(fn, {k: glyph(v) if k == "name" else [glyph(c) for c in v] if k == "names" else v for k, v in args.items()}) for fn, args in BENCH]
         if facts.get("variation"):
-            asks += [(fn, dict(args, location={"wght": 560})) for fn, args in asks if fn in ("glyph", "kerning", "line", "outlines", "before_after")]
+            asks += [(fn, dict(args, location={"wght": 560})) for fn, args in asks if fn in ("glyph", "kerning", "line", "outlines", "before_after", "beside")]
         there = json.loads(page.evaluate(BENCH_IN_PAGE, [rel, asks]))
         here = json.loads(json.dumps([bench.call(fn, path, facts, args) for fn, args in asks]))
         bad += [f"{rel}: {fn}" for (fn, _), a, b in zip(asks, here, there) if a != b]

@@ -287,7 +287,7 @@ def walk_daily(page, url, site, made, watched, shot):
     page.set_viewport_size({"width": 1280, "height": 900})
     page.goto(url)
     page.wait_for_function("document.body.innerText.includes('ready ·')", timeout=240_000)
-    page.evaluate("Object.assign(window.checker.watcher, { every: 300, told: 300, settle: 150, patience: 800 })")
+    page.evaluate("Object.assign(window.checker.watcher, { every: 300, told: 300, settle: 400, patience: 800 })")
     f = page.frame_locator("#report-frame")
     issue = lambda check: f.locator(f".issue[data-rule='{check}']")
 
@@ -332,6 +332,7 @@ def walk_daily(page, url, site, made, watched, shot):
     shot("daily-decided")
 
     # ---- the second export: one style has changed
+    page.wait_for_function("document.querySelector('#builds').dataset.measured === '1'", timeout=60_000)  # a build is measured when the page has nothing else to do
     page.click("#tab-inventory")
     export("two")
     page.wait_for_function("document.title.includes('new')", timeout=60_000)
@@ -339,10 +340,46 @@ def walk_daily(page, url, site, made, watched, shot):
     page.click("#tab-report")
     page.wait_for_function("!document.querySelector('#report-next')")
     head = f.locator(".sn").first.inner_text()
-    expect("the report says what the build brought", "1 file changed (" in head and "1 new" in head and "1 gone" in head)
+    expect("the report says what the build brought", "1 file changed (" in head and "2 new" in head and "1 gone" in head)
     expect("the new finding is marked", issue("layout.kern_family").locator(".nw").first.inner_text() == "new")
     expect("the decision holds in the next build", f.locator(".settled .issue[data-rule='outline.stray']").count() == 1)
     shot("daily-new")
+
+    # ---- one style is not like the others
+    page.click("#tab-testpage")
+    page.click("#tp-nav [data-view=family]")
+    page.wait_for_selector("#fm-body tr[data-row] td.odd svg", timeout=60_000)
+    page.wait_for_function("document.querySelectorAll('#fm-body .fm-large .fm-row svg').length === 4", timeout=60_000)
+    rows, large = page.locator("#fm-body tr[data-row]"), page.locator("#fm-body .fm-large .fm-row > div")
+    expect("every style is a column, the light before the heavy", [h.split()[0] for h in page.locator("#fm-body thead th").all_inner_texts()[1:5]] == ["Light", "Regular", "Bold", "Black"])
+    expect("a glyph that differs in one style is a row, the odd drawing marked", rows.first.locator("td.odd").count() == 1 and "higher" in rows.first.inner_text())
+    expect("it stands large under its row, with the numbers", "higher" in large.nth(2).inner_text() and "·" in large.nth(0).inner_text())
+    expect("what was accepted is left out", "there twice" not in page.inner_text("#fm-body"))
+    few = rows.count()
+    page.click("#fm-body [data-more]")
+    expect("the rest of the rows come on demand", rows.count() > few)
+    rows.first.locator(".fm-open").focus()
+    page.keyboard.press("ArrowDown")
+    page.wait_for_function("document.querySelectorAll('#fm-body .fm-large .fm-row svg').length === 4")
+    expect("the arrows walk the rows", rows.nth(1).get_attribute("class") == "on" and page.evaluate("document.activeElement.closest('tr').dataset.row") == "1")
+    page.fill("#fm-q", "To")
+    page.press("#fm-q", "Enter")
+    page.wait_for_function("document.querySelectorAll('#fm-one .fm-row svg').length === 4")
+    expect("a pair is asked for and shown with its kerning in every style", 
+           page.locator("#fm-one .fm-row > div").evaluate_all("x => x.map((d) => d.querySelector('small').textContent)") == ["−60", "−60", "0", "−60"])
+    shot("daily-family")
+    page.set_viewport_size({"width": 390, "height": 844})
+    page.wait_for_timeout(300)
+    expect("family: nothing sticks out on a phone", page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
+    shot("daily-phone-family")
+    page.set_viewport_size({"width": 1280, "height": 900})
+    page.locator("#fm-body [data-glyphs]").first.click()
+    page.wait_for_selector("#gl-one .gl-big")
+    expect("a row leads to its glyphs", page.locator("#gl-grid .gcell").count() == 2)
+    page.click("#tp-nav [data-view=family]")
+    page.locator("#fm-body [data-finding]").first.click()
+    page.wait_for_timeout(400)
+    expect("and to the finding it comes from", page.is_visible("#report-frame") and f.locator(".issue[open]").evaluate_all("x => x.map((d) => d.dataset.rule)") == ["glyphs.brackets"])
 
     # ---- the builds
     f.locator(".chg").click()
@@ -416,7 +453,7 @@ def walk_daily(page, url, site, made, watched, shot):
     page.goto("about:blank")
     page.goto(link)
     page.wait_for_function("document.body.innerText.includes('ready ·')", timeout=240_000)
-    page.evaluate("Object.assign(window.checker.watcher, { every: 300, told: 300, settle: 150, patience: 800 })")
+    page.evaluate("Object.assign(window.checker.watcher, { every: 300, told: 300, settle: 400, patience: 800 })")
     if watched:
         page.wait_for_selector("#pick-last:not([hidden])")
         expect("the folder is one click away", page.inner_text("#pick-last") == "Open Exports again")

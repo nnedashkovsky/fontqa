@@ -25,6 +25,7 @@ from fontTools.pens.recordingPen import DecomposingRecordingPen
 from fontTools.pens.svgPathPen import SVGPathPen
 
 from .fontview import glyph_label
+from .kin import set_mark
 
 PER_ISSUE = 12        # figures of one finding
 FIRST = 4             # what every finding gets before any gets more
@@ -40,15 +41,17 @@ def place(glyph, *marks, note="", twin=None, file=None):
             "note": note, "twin": twin, "file": file}
 
 
-def row(glyphs, odd=(), note=""):
-    """Glyphs side by side in their advance widths; the `odd` ones are pointed out."""
-    return {"kind": "row", "glyphs": list(glyphs), "odd": set(odd), "note": note, "file": None}
+def row(glyphs, odd=(), note="", lines=None):
+    """Glyphs side by side in their advance widths; the `odd` ones are pointed out. With `lines` the widths are not what it is about:
+    they are left out, and lines are drawn through all glyphs at these heights (an empty list for none)."""
+    return {"kind": "row", "glyphs": list(glyphs), "odd": set(odd), "note": note, "lines": lines, "file": None}
 
 
 def side(cells, note=""):
     """The same glyphs in several styles, side by side; the first cell is the one the finding is about.
 
-    A cell: {"file", "glyphs": names that stand together, "note"} and, when wanted, "kern" (moves the last glyph), "odd".
+    A cell: {"file", "glyphs": names that stand together, "note"} and, when wanted, "kern" (moves the last glyph), "set" (the last glyph
+    is a mark and stands where the anchors of the first one put it), "odd".
     """
     return {"kind": "side", "cells": [dict(c) for c in cells], "note": note, "file": None}
 
@@ -187,23 +190,27 @@ def _row(view, p):
         box = _join(box, _box(bounds))
     m = view.facts["metrics"]
     height = m.get("cap_height") or round(0.7 * m["upm"])
-    return {"kind": "row", "items": items, "note": p["note"], "box": _join(box, [0, 0, 0, height])}
+    return {"kind": "row", "items": items, "note": p["note"], "box": _join(box, [0, 0, 0, height]), **({} if p["lines"] is None else {"lines": p["lines"]})}
 
 
-def _cell(view, p):
-    """One style of a `side` figure, in thousandths of the em: styles may differ in units."""
-    k, x, items, low, high = 1000 / (view.facts["metrics"]["upm"] or 1000), 0, [], 0, 0
+def _cell(view, p, glyph_set=None):
+    """One style of a `side` figure, in thousandths of the em: styles may differ in units. `glyph_set`: of a place on the axes."""
+    k, glyph_set = 1000 / (view.facts["metrics"]["upm"] or 1000), glyph_set or view.glyph_set
+    x, items, left, right, low, high = 0, [], 0, 0, 0, 0
     for n, name in enumerate(p["glyphs"]):
-        d, bounds = _outline(view.glyph_set, name)
-        if n and n == len(p["glyphs"]) - 1:
-            x += p.get("kern") or 0
-        items.append({"d": d, "x": round(x * k, 1)})
-        x += view.widths[name]
-        if bounds:
-            low, high = min(low, bounds[1] * k), max(high, bounds[3] * k)
-    left = min([0] + [i["x"] for i in items])
+        d, bounds = _outline(glyph_set, name)
+        if n and p.get("set"):
+            at, y = set_mark(view, p["glyphs"][0], name)
+        else:
+            at, y = x + ((p.get("kern") or 0) if n and n == len(p["glyphs"]) - 1 else 0), 0
+            x = at + glyph_set[name].width
+        items.append({"d": d, "x": round(at * k, 1), **({"y": round(y * k, 1)} if y else {})})
+        left, right = min(left, at), max(right, x)
+        if bounds:  # an italic hangs over its width, a combining mark stands beside it altogether
+            left, right = min(left, at + bounds[0]), max(right, at + bounds[2])
+            low, high = min(low, bounds[1] + y), max(high, bounds[3] + y)
     return {"style": p.get("style") or view.subfamily, "label": " ".join(glyph_label(view, g) for g in p["glyphs"]), "note": p.get("note", ""), "odd": bool(p.get("odd")),
-            "items": items, "k": round(k, 4), "left": left, "width": round(max(x * k - left, 1), 1), "low": round(low), "high": round(high)}
+            "items": items, "k": round(k, 4), "left": round(left * k, 1), "width": round(max((right - left) * k, 1), 1), "low": round(low * k), "high": round(high * k)}
 
 
 # ------------------------------------------------------------------ text for an Edit tab

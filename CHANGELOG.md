@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.18.0 — 2026-12-28
+
+One is not like the others: slips that a family gives away, because one style has them and the rest have not.
+
+**Two numbers.** Of 84 defects planted into a drawn family 76 are noticed, 67 before. In copies of families that are in use 131 of 148, 117 before. The price, on twenty families that are fine and in daily use: 17.5 lines in the median report instead of 16, and 2 Fix instead of 1.5. Every new Fix was looked at, and each is a real one: a ° with the drawing of ï in one italic, a ǯ that has only its caron, an acute accent thirteen ems wide.
+
+- **Family**, a new view of the Test page. A glyph or a pair in all styles side by side, with widths, side bearings and kerning. After an inspection it lists what stands out in one style: a glyph in every row, a style in every column, the odd one marked. A click on a style leaves its rows only, the arrows walk the list, and every row leads to its finding and to the glyph. Sources and the instances of a variable font can be compared as well.
+- **Eight new checks**, each with its card and with pictures of the neighbours:
+  - `glyphs.same_sign`: another sign in the place of a character in one style;
+  - `glyphs.accents`: an accent out of its place, or with a dot or a stroke missing;
+  - `layout.anchors`: an anchor that puts the accent away from where the ready letter and the other styles have it, a letter without anchors among those that have them;
+  - `glyphs.brackets`: ( ), « », ≤ ≥ and the other pairs, one lower or wider than the other;
+  - `glyphs.sign_widths`: × wider than + − = ÷;
+  - `glyphs.script_twins`: Cyrillic а, о, і that have drifted away from Latin a, o, i in drawing, width or side bearings;
+  - `outline.zones`: a letter that ends above or below the line of its kind;
+  - `outline.near_straight`: a long line one to three units off the vertical or the horizontal.
+- `glyphs.zero_width` also finds the opposite: a width that ran off, with more than two ems of nothing beside the drawing.
+- 110 checks in all, 59 at the Designer level. The preset *Differences between styles* has sixteen.
+- `issues.json` has the table of the Family view as `odd`.
+- Pictures of a finding show italics and combining marks whole; they were cut at the advance width.
+- Tests: `tests/test_odd.py`; both sides of every new threshold in `tests/test_noise.py`; `tests/page_walk.py` goes through the new view.
+
 ## 0.17.0 — 2026-12-28
 
 Every day: from one export to the next. The page stays open beside the editor and tells what the last export brought.

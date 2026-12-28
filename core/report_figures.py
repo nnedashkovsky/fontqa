@@ -136,18 +136,22 @@ def _row(issue, k, fig):
     """Glyphs side by side in their widths; the odd ones coloured."""
     low, high = fig["box"][1], fig["box"][3]
     size = max(high - low, 1)
-    gap, text = 0.12 * size, 0.1 * size
+    lines = fig.get("lines")  # heights matter, widths do not
+    gap, text = 0.12 * size, 0.1 * size if lines is None else 0
+    air = 0.03 * size if lines is None else 0.06 * size
     x, parts = 0, []
     for it in fig["items"]:
         cls = "adv odd" if it["odd"] else "adv"
-        parts.append(f'<g transform="translate({_n(x)} 0)"><rect class="{cls}" x="0" width="{_n(it["adv"])}" y="{_n(-high)}" height="{_n(size)}"/>'
-                     f'<path class="gl" transform="scale(1,-1)" d="{e(it["d"])}"/>'
-                     f'<text class="{cls}" x="{_n(it["adv"] / 2)}" y="{_n(-low + 1.25 * text)}" font-size="{_n(text)}">{_n(it["adv"])}</text></g>')
+        said = f'<text class="{cls}" x="{_n(it["adv"] / 2)}" y="{_n(-low + 1.25 * text)}" font-size="{_n(text)}">{_n(it["adv"])}</text>' if text else ""
+        parts.append(f'<g transform="translate({_n(x)} 0)"><rect class="{cls}" x="0" width="{_n(it["adv"])}" y="{_n(-high - air)}" height="{_n(size + 2 * air)}"/>'
+                     f'<path class="gl" transform="scale(1,-1)" d="{e(it["d"])}"/>{said}</g>')
         x += it["adv"] + gap
-    names = ", ".join(f"{it['label']} {it['adv']}" for it in fig["items"])
+    parts += [f'<path class="edge" d="M0 {_n(-y)}h{_n(x - gap)}"/>' for y in lines or ()]
+    names = ", ".join(f"{it['label']} {it['adv']}" if text else it["label"] for it in fig["items"])
     style = f'<i>{e(fig["style"])}</i>' if fig.get("style") else ""
-    return (f'<div class="fig wide" role="img" aria-label="{e(names)}"><span class="pic"><svg class="whole" viewBox="{_n(-0.03 * size)} {_n(-high - 0.03 * size)} {_n(x - gap + 0.06 * size)} {_n(size + 1.7 * text)}">'
-            f'{"".join(parts)}</svg></span><span class="cap">{style}<span>{e(names)}</span></span></div>')
+    note = f'<span>{e(fig["note"])}</span>' if fig["note"] and not text else ""
+    return (f'<div class="fig wide" role="img" aria-label="{e(names)}{e(". " + fig["note"]) if note else ""}"><span class="pic"><svg class="whole" viewBox="{_n(-0.03 * size)} {_n(-high - 0.03 * size - air)} {_n(x - gap + 0.06 * size)} {_n(size + 2 * air + 0.06 * size + 1.4 * text)}">'
+            f'{"".join(parts)}</svg></span><span class="cap">{style}<span class="names">{e(names)}</span>{note}</span></div>')
 
 
 def _side(issue, k, fig):
@@ -156,7 +160,7 @@ def _side(issue, k, fig):
     pad = 0.04 * max(high - low, 1)
     parts = []
     for c in fig["cells"]:
-        shapes = "".join(f'<path class="gl" transform="translate({_n(i["x"])} 0) scale({c["k"]:g} -{c["k"]:g})" d="{e(i["d"])}"/>' for i in c["items"])
+        shapes = "".join(f'<path class="gl" transform="translate({_n(i["x"])} {_n(-i.get("y", 0))}) scale({c["k"]:g} -{c["k"]:g})" d="{e(i["d"])}"/>' for i in c["items"])
         parts.append(f'<span class="cell{" odd" if c["odd"] else ""}"><svg viewBox="{_n(c["left"] - pad)} {_n(-high - pad)} {_n(c["width"] + 2 * pad)} {_n(high - low + 2 * pad)}" aria-hidden="true">'
                      f'<path class="base" d="M{_n(c["left"])} 0h{_n(c["width"])}"/>{shapes}</svg><i>{e(c["style"])}</i><b>{e(c["note"])}</b></span>')
     said = "; ".join(f"{c['style']}: {c['note']}" for c in fig["cells"])
@@ -181,7 +185,7 @@ CSS = """
 .fig .twin{fill:none;stroke:var(--bad);stroke-width:1.4}
 .fig rect.adv{fill:none;stroke:var(--line-2)}.fig rect.adv.odd{stroke:var(--bad);fill:var(--bad-soft)}
 .fig text.adv{fill:var(--muted);text-anchor:middle;font-family:var(--mono)}.fig text.adv.odd{fill:var(--bad)}
-.fig.side .pic{align-items:flex-end;justify-content:flex-start;gap:14px;flex-wrap:wrap}.fig.side .cell{display:flex;flex-direction:column;gap:3px;align-items:flex-start;font-size:11px;line-height:1.3;max-width:100%}
+.fig .names{display:block}.fig.side .pic{align-items:flex-start;justify-content:flex-start;gap:14px;flex-wrap:wrap}.fig.side .cell{display:flex;flex-direction:column;gap:3px;align-items:flex-start;font-size:11px;line-height:1.3;max-width:100%}
 .fig.side .cell svg{height:92px;max-width:220px}.fig.side .cell i{font-style:normal;color:var(--muted)}.fig.side .cell b{font-family:var(--mono);font-weight:500}
 .fig.side .cell.odd{padding:6px 8px;margin:-6px 0;border-radius:5px;background:var(--bad-soft)}.fig.side .cell.odd b{color:var(--bad)}.fig .base{fill:none;stroke:var(--line-2)}
 .fig .cap{display:block;font-size:12px;line-height:1.4;max-width:240px;overflow-wrap:anywhere}.fig.wide .cap{max-width:none}

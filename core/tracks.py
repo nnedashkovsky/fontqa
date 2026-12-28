@@ -16,8 +16,8 @@ ORDER = {t: i for i, t in enumerate(TRACKS)}
 # check id (or its prefix with a dot) -> (track, the cause it belongs to); the longest match wins
 _MAP = {
     "charset.": ("text", "Characters"), "charset.store_minimum": ("release", "Delivery"),
-    "glyphs.": ("text", "Characters"), "glyphs.mark_widths": ("text", "Accents"), "layout.marks": ("text", "Accents"),
-    "glyphs.tabular": ("text", "Widths"), "glyphs.zero_width": ("text", "Widths"), "glyphs.bearings": ("text", "Widths"), "widths.": ("text", "Widths"), "glyphs.spaces": ("text", "Widths"),
+    "glyphs.": ("text", "Characters"), "glyphs.mark_widths": ("text", "Accents"), "glyphs.accents": ("text", "Accents"), "layout.marks": ("text", "Accents"), "layout.anchors": ("text", "Accents"),
+    "glyphs.tabular": ("text", "Widths"), "glyphs.zero_width": ("text", "Widths"), "glyphs.bearings": ("text", "Widths"), "glyphs.sign_widths": ("text", "Widths"), "widths.": ("text", "Widths"), "glyphs.spaces": ("text", "Widths"),
     "layout.": ("text", "OpenType features"), "layout.kern_shadowed": ("text", "Kerning"), "layout.kern_family": ("text", "Kerning"),
     "layout.legacy_kern": ("release", "Older applications"), "layout.aalt": ("release", "Older applications"),
     "outline.": ("text", "Outlines"),

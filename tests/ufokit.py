@@ -30,7 +30,8 @@ def glyphs(left=50, right=550, chars=None):
         elif cp in COMPOSED:
             g["components"] = [(fk.gname(COMPOSED[cp]), {}), (fk.gname(ACUTE), {"xOffset": 300, "yOffset": -10 if cp < 0xE0 else -200})]
         elif cp not in fk.BLANK:
-            g["contours"] = [rect(left, 0, right, fk.height(cp))] + [rect(*accent) for accent in fk.accents(cp)]
+            aside = (fk.WIDTH - fk.advance_of(cp)) // 2  # every letter of a source is as wide as a capital
+            g["contours"] = [rect(left, 0, right, fk.height(cp))] + [rect(l + aside, b, r + aside, t) for l, b, r, t in fk.accents(cp)]
             if cp in MARKED:
                 g["anchors"] = [("top", 300, fk.height(cp))]
     out["uni0041.ss01"] = dict(width=fk.WIDTH, contours=[rect(left, 0, right)])

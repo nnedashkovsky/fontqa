@@ -138,6 +138,7 @@ export function renderInspection(out, look, again) {
       out.pages.map((n) => `<button class="btn" data-page="${esc(n)}">${esc(n)}</button>`).join("") + `</div></details>` : ""}
     ${r.errors.length ? `<p class="note">${r.errors.length} check${r.errors.length > 1 ? "s" : ""} stopped with an error; the report names them under Scope.</p>` : ""}`;
   renderProject();
+  document.dispatchEvent(new CustomEvent("fontqa:report"));
   if (again && $("#report-frame")) swapReport(out, look);
   else {
     const frame = newFrame("report-frame");

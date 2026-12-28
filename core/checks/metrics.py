@@ -111,7 +111,7 @@ def family_vertical(group):
         yield Hit(key="stored values differ without moving the line", files=files_of(group),
                   measured="; ".join(f"{k}: {', '.join(str(x) for x in sorted(vs, key=str)[:4])}" for k, vs in differ.items()),
                   expected="one value for the family", action="ok", severity="low",
-                  summary=f"{', '.join(differ)}: not the same in every style, the line does not move")
+                  summary=f"Not the same in every style, though the line does not move: {', '.join(differ)}")
 
 
 def _mac_line(v):
@@ -447,4 +447,4 @@ def hinting(v):
     missing = [t for t in ("fpgm", "prep", "cvt ") if t not in tables]
     if missing:
         yield Hit(key="no hinting tables", measured="missing " + ", ".join(t.strip() for t in missing),
-                  expected="fpgm, prep, cvt", summary="unhinted: no " + ", ".join(t.strip() for t in missing))
+                  expected="fpgm, prep, cvt", summary="Unhinted: no " + ", ".join(t.strip() for t in missing))

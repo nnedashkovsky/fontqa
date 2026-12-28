@@ -16,7 +16,8 @@ from fontTools import unicodedata as ucd
 from fontTools.pens.recordingPen import DecomposingRecordingPen, RecordingPen
 
 from .checks.layout import _hidden_pairs, _lookups, _nonzero
-from .figures import _box, _outline
+from .family import _pair_values
+from .figures import _box, _cell, _outline
 from .fontview import FontView
 
 OPEN_BYTES = 40_000_000   # font files kept open
@@ -230,6 +231,37 @@ def glyph(f, name, location=None):
             "class": GDEF_CLASS.get(_gdef(f).get(name), ""), "lines": _lines(v),
             "components": [args[0] for op, args in own.value if op == "addComponent"], "anchors": _anchors(f, name),
             "becomes": goes, "made_by": comes}
+
+
+def beside(f, items, location=None):
+    """Glyphs of this style, to stand beside the same ones of the other styles. An item: {"of": code points or glyph names, "how"}, where
+    "kern" sets a pair with its kerning and "set" puts a mark where the anchors of the letter have it (core/odd.py makes such items).
+
+    The drawing comes in thousandths of the em, the numbers in the units of the font; None where the font lacks a glyph."""
+    v, gs, out = f.view, f.glyph_set(location), []
+    for item in items[:400]:
+        names = [v.cmap.get(g) if isinstance(g, int) else g for g in item["of"]]
+        if not all(g in gs for g in names):
+            out.append(None)
+            continue
+        kern = _kern_between(f, item["of"], names, location) if item.get("how") == "kern" else None
+        cell = _cell(v, {"glyphs": names, "set": item.get("how") == "set", "kern": kern}, gs)
+        out.append({**{k: cell[k] for k in ("items", "k", "left", "width", "low", "high")}, "kern": kern, "sides": [_sides(gs, g) for g in names]})
+    return out
+
+
+def _sides(gs, name):
+    """[advance width, left side bearing, right side bearing]; the last two None for a glyph without a drawing."""
+    bounds, w = _outline(gs, name)[1], gs[name].width
+    return [round(w, 1)] + ([round(bounds[0], 1), round(w - bounds[2], 1)] if bounds else [None, None])
+
+
+def _kern_between(f, of, names, location):
+    if all(isinstance(g, int) for g in of):
+        pairs = kerning(f, "".join(map(chr, of)), location)["pairs"]
+        if len(pairs) == 1 and [pairs[0]["a"], pairs[0]["b"]] == names and pairs[0]["value"] is not None:
+            return pairs[0]["value"]
+    return _pair_values(f.view, set(names)).get(names[0], {}).get(names[-1], 0)  # no characters to type, or a feature takes them away
 
 
 def _nodes(ops):
@@ -572,5 +604,5 @@ def _samples(f):
     return samples(f.view)
 
 
-CALLS = {"index": index, "outlines": outlines, "glyph": glyph, "features": feature_list, "feature_rows": feature_rows,
+CALLS = {"index": index, "outlines": outlines, "beside": beside, "glyph": glyph, "features": feature_list, "feature_rows": feature_rows,
          "before_after": before_after, "kerning": kerning, "hidden_pairs": hidden_pairs, "line": line, "samples": _samples}

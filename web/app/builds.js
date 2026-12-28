@@ -38,6 +38,7 @@ export async function renderBuilds() {
   const measured = builds.filter((b) => b.snap).length, rows = [...builds].reverse();
   $("#bl-n").textContent = `· ${state.project.name} · ${builds.length}`;
   $("#bl-find").hidden = measured < 2;
+  $("#builds").dataset.measured = measured;
   $("#bl-list").innerHTML = (all ? rows : rows.slice(0, FIRST)).map((b) => {
     const c = b.counts, f = b.since, here = b.id === now;
     const some = (paths) => `${paths.slice(0, 3).map(baseName).join(", ")}${paths.length > 3 ? ` and ${paths.length - 3} more` : ""}`;

@@ -1,6 +1,6 @@
 # Font QA
 
-Inspection of fonts and font sources in the browser. Drop fonts, UFO sources or a whole delivery folder on the page: it lists what you got, checks it and writes a report in HTML, xlsx and JSON. Drop the previous build too, and it tells what changed. There are 102 checks: 90 for built fonts, 12 for sources only.
+Inspection of fonts and font sources in the browser. Drop fonts, UFO sources or a whole delivery folder on the page: it lists what you got, checks it and writes a report in HTML, xlsx and JSON. Drop the previous build too, and it tells what changed. There are 110 checks: 98 for built fonts, 12 for sources only.
 
 **Fonts never leave your machine.** The checks are Python (fontTools) running inside the browser through Pyodide; nothing is uploaded. What the page remembers (your decisions, the builds, the folder) stays in this browser.
 
@@ -41,6 +41,7 @@ Works as soon as the fonts are read, before any inspection:
 - **Glyphs** — find a glyph by name, character, code or number; nodes, metrics, anchors, alternates, and the findings about it;
 - **Features** — a text with a feature off and on, and what was replaced by what;
 - **Kerning** — the value of every pair, the rule it comes from, values that never apply, the same pair in the other styles;
+- **Family** — a glyph or a pair in all styles side by side, with widths, side bearings and kerning. After an inspection it lists the glyphs that stand out in one style: a glyph in every row, a style in every column, the odd one marked;
 - **Variable** — a place on the axes over the static font of the same name.
 
 **Show on the test page** in a finding opens the glyphs it is about.
@@ -63,8 +64,8 @@ Not compared: contextual and vertical kerning, the contexts of substitutions, hi
 
 Choose a level before the run:
 
-- **Designer** — what concerns the drawing: character set and languages, outlines, metrics and kerning, OpenType features, family tests, everything about sources (51 checks).
-- **Engineer** — everything, including what concerns the file: font tables and names, validators (OTS, Font Bakery), lineages, variable-font tables, release readiness and the menu simulation (all 102 checks). The report also shows how each check measures.
+- **Designer** — what concerns the drawing: character set and languages, outlines, metrics and kerning, OpenType features, family tests, everything about sources (59 checks).
+- **Engineer** — everything, including what concerns the file: font tables and names, validators (OTS, Font Bakery), lineages, variable-font tables, release readiness and the menu simulation (all 110 checks). The report also shows how each check measures.
 
 In the terminal: `./check.sh inspect … --level designer` (the default is `engineer`). The Rules page switches between the two levels.
 
@@ -91,9 +92,9 @@ The same finding in ten files is one row with the file list. Each row says what 
 
 - **Names:** the GDI name length (31), RIBBI and style bits, WWS names, localized records, unique names (ID 25 and PostScript names of instances too), required records, version, Mac records, stray spaces, family consistency, the `meta` table.
 - **Table values:** weight and width classes against style names, vertical metrics across the family, clipping by win metrics, line spacing on Mac and Windows, USE_TYPO_METRICS, x-height and cap height against the drawn glyphs, Unicode and code page bits, slant and caret, underline and strikeout, the monospaced flag, the average width, hinting, tables one style lacks.
-- **Character set:** the same set in every style, both cases of every letter, the Western European store minimum, `.notdef`, empty mapped glyphs, letters with the accent or the code of another one, space widths, letters without a width, zero-width marks, tabular figures, widths that differ by 1–2 units between styles, stored side bearings.
-- **Outlines:** filled counters and gaps, overlaps, doubled and hidden contours, specks, zero-length segments, nodes on extremes, fractional coordinates in CFF, a glyph with the drawing of another style.
-- **OpenType:** kerning and features of a style against the rest of the family, scripts registered in GSUB/GPOS, figures and small caps left out of a feature, ligatures that never apply, unreachable glyphs, kerning pairs hidden behind an earlier subtable, a legacy `kern` table for Word, `aalt` coverage, `mark` and letters without anchors.
+- **Character set:** the same set in every style, both cases of every letter, the Western European store minimum, `.notdef`, empty mapped glyphs, letters with the accent or the code of another one, another sign in the place of a character in one style, accents out of place or with a part missing, brackets that do not match, `×` wider than `+`, Cyrillic `а` that has drifted away from Latin `a`, space widths, letters without a width and widths that ran off, zero-width marks, tabular figures, widths that differ by 1–2 units between styles, stored side bearings.
+- **Outlines:** filled counters and gaps, overlaps, doubled and hidden contours, specks, zero-length segments, nodes on extremes, fractional coordinates in CFF, a letter off the line its kind ends on, lines a hair off the vertical, a glyph with the drawing of another style.
+- **OpenType:** kerning and features of a style against the rest of the family, scripts registered in GSUB/GPOS, figures and small caps left out of a feature, ligatures that never apply, unreachable glyphs, kerning pairs hidden behind an earlier subtable, a legacy `kern` table for Word, `aalt` coverage, `mark`, letters without anchors and anchors that put the accent out of its place.
 - **Validators:** OTS (the browser itself) and, optionally, Font Bakery (universal profile).
 - **Release:** formats, file name = PostScript name, copyright and license, version.
 - **Variable fonts:** the axes and their limits, the default instance name, unique instance names and the weights they stand at, STAT, HVAR against the outlines, letters that do not change, master compatibility, and every named instance against the static font of the same style (widths, bounds, kerning shaped by HarfBuzz).
@@ -188,6 +189,8 @@ Test fonts are generated by code (`tests/fontkit.py`); no font files are stored.
 - `core/snapshot.py`, `core/changes.py`, `core/changes_html.py` — a build measured, two builds compared, the page about it.
 - `core/decisions.py`, `core/limits.py`, `core/history.py` — what a project has decided, the limits it may set, its builds one after another.
 - `core/memory.py`, `core/session.py` — what the page keeps between two checks, so that a font that did not change is not read again. The result is the same as that of a full run, to the byte (`tests/test_memory.py`).
+- `core/family.py`, `core/kin.py` — the styles of a family in a row, and the letters and signs that belong together, measured: what a style is held against.
+- `core/odd.py` — one is not like the others: the findings of a family as a table of glyphs and styles, in `issues.json` and on the Test page.
 - `core/figures.py`, `core/report_figures.py` — places on the glyph and how they are drawn. A check only names the place (`Hit.places`).
 - `web/` — the page (`index.html`, `page.css`, modules in `app/`) and the worker that runs Pyodide and HarfBuzz off the main thread.
 - `serve.py` — local server; `check.sh` — terminal entry; `build_site.py` — static build for GitHub Pages.

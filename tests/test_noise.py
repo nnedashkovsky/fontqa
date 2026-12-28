@@ -6,6 +6,7 @@ test_checks.py proves that every rule fires. This file holds the other half: tha
 import os
 import random
 import sys
+import unicodedata
 
 import pytest
 
@@ -14,10 +15,11 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import fontkit as fk  # noqa: E402
 from core import tracks  # noqa: E402
 from core.checks import load_all  # noqa: E402
-from test_checks import DIGITS_TF, LANGS, W, _patch, inspect, kerned, one  # noqa: E402
+from test_checks import DIGITS_TF, LANGS, W, _patch, anchored, inspect, kerned, one  # noqa: E402
 
 
 PLAIN = [c for c in W if c < 0x7F]  # no accents above the capitals
+CYR = list(range(0x410, 0x450))
 
 
 def box_to(top, bottom=0):
@@ -111,6 +113,10 @@ FFI = dict(extra_glyphs={"f_f": (900, 700), "f_f_i": (1300, 700)}, fea=LANGS + "
     # widths and side bearings
     ("a letter without a width", "glyphs.zero_width", dict(widths={0x42: 0}), "fix"),
     ("a rare sign without a width", "glyphs.zero_width", dict(widths={0x2021: 0}), "confirm"),
+    ("two ems of nothing after an accent", "glyphs.zero_width", dict(widths={0xB4: 2550}), None),
+    ("a unit more", "glyphs.zero_width", dict(widths={0xB4: 2551}), "fix"),
+    ("a dash as long as its width", "glyphs.zero_width", dict(widths={0x2014: 4000}, shapes={0x2014: boxes((50, 200, 3950, 280))}), None),
+    ("wide signs by the dozen: meant so", "glyphs.zero_width", dict(widths=dict.fromkeys(W[40:80], 3000)), None),
     ("three bearings off", "glyphs.bearings", dict(mutate=bearings(3)), "confirm"),
     ("forty bearings off: moved on purpose", "glyphs.bearings", dict(mutate=bearings(40)), None),
     # contours
@@ -256,7 +262,6 @@ def test_a_loose_font_is_not_a_delivery(tmp_path):
     assert "Formats for desktop and web" in skipped["not_applicable"]  # not "passed": nobody looked
 
 
-CYR = list(range(0x410, 0x450))
 ALL_SCRIPTS = LANGS + "feature kern { pos uni0041 uni0056 -50; } kern;\n"
 LATIN_ONLY = "languagesystem latn dflt;\nfeature kern { pos uni0041 uni0056 -50; } kern;\n"
 
@@ -281,6 +286,244 @@ def test_nearly_complete_names_what_is_missing(tmp_path):
     [hit] = nearly_complete(View(big5 - {0x2027, 0x2593}))
     assert hit.severity == "medium" and "Big5 (cp950) 2" in hit.summary and any(g.startswith("U+2593") for g in hit.glyphs)
     assert not list(nearly_complete(View(sorted(big5)[:12000])))
+
+
+# ------------------------------------------------------------------ one is not like the others
+
+WEIGHTS = ("Light", "Regular", "Medium", "Bold")
+SIGNS = sorted({*W, *map(ord, "−≠≤≥≈")})  # with the twelve signs of arithmetic of the kit
+
+
+def edged(ch, left=0, foot=0, right=0, top=0, weight=400, lean=0):
+    """A character of the kit with its edges moved."""
+    cp, grow = ord(ch), round((weight - 400) / 15)
+    return lambda pen: fk.box(pen, fk.height(cp) + top, 50 - grow + left, fk.advance_of(cp) - 50 + grow + right, foot, lean)
+
+
+def accented(ch, dx=0, dy=0, weight=400, parts=1):
+    """An accented letter of the kit with its accent moved, or in two parts."""
+    def draw(pen):
+        fk.letter(ord(unicodedata.normalize("NFD", ch)[0]), weight)(pen)
+        for left, bottom, right, top in fk.accents(ord(ch)):
+            for n in range(parts):
+                fk.box(pen, top + dy + 100 * n, left + dx, right + dx, bottom + dy + 100 * n)
+    return draw
+
+
+def in_some(folder, count, change, **common):
+    """Four weights, `change(weight class)` for the last but one and so many before it: a slip in one, a decision in two."""
+    odd = WEIGHTS[3 - count:3]
+    styles(folder, [change(fk.WEIGHTS[s]) if s in odd else {} for s in WEIGHTS], order=WEIGHTS, **common)
+
+
+@pytest.mark.parametrize("what,build,expected", [
+    # one font alone: the accents of the others say where one belongs
+    ("the acute of é 40 aside", dict(shapes={0xE9: accented("é", dx=40)}), None),
+    ("41 aside", dict(shapes={0xE9: accented("é", dx=41)}), "fix"),
+    ("41 too high", dict(shapes={0xE9: accented("é", dy=41)}), "fix"),
+    ("š of two parts, the other carons of one", dict(shapes={0x161: accented("š", parts=2)}), "fix"),
+    ("å of two parts: only two letters have a ring", dict(shapes={0xE5: accented("å", parts=2)}), None),
+    ("half of the carons of two parts", dict(shapes={c: accented(chr(c), parts=2) for c in (0x161, 0x160)}), None),
+])
+def test_accents_of_one_font(tmp_path, what, build, expected):
+    one(tmp_path, **build)
+    assert list(said(tmp_path, "glyphs.accents")) == ([expected] if expected else [])
+
+
+@pytest.mark.parametrize("dx,dy,expected", [(60, 0, "fix"), (0, 60, None)])
+def test_a_cyrillic_breve_may_be_another_one(tmp_path, dx, dy, expected):
+    chars = sorted({*W, *map(ord, "иѝйӥӣăĕŏŭğāēōū")})
+    one(tmp_path, chars=chars, shapes={0x439: accented("й", dx, dy)})
+    assert list(said(tmp_path, "glyphs.accents")) == ([expected] if expected else [])
+
+
+@pytest.mark.parametrize("what,count,change,expected", [
+    ("25 aside in one weight", 1, lambda w: dict(shapes={0xE9: accented("é", dx=25, weight=w)}), None),
+    ("26 aside", 1, lambda w: dict(shapes={0xE9: accented("é", dx=26, weight=w)}), "confirm"),
+    ("41 aside", 1, lambda w: dict(shapes={0xE9: accented("é", dx=41, weight=w)}), "fix"),
+    ("41 aside in two weights of four", 2, lambda w: dict(shapes={0xE9: accented("é", dx=41, weight=w)}), None),
+    ("a dot too many in one", 1, lambda w: dict(shapes={0xEB: accented("ë", parts=2, weight=w)}), "fix"),
+    ("in two: a drawing", 2, lambda w: dict(shapes={0xEB: accented("ë", parts=2, weight=w)}), None),
+])
+def test_accents_of_a_family(tmp_path, what, count, change, expected):
+    in_some(tmp_path, count, change)
+    assert list(said(tmp_path, "glyphs.accents")) == ([expected] if expected else [])
+
+
+def pieces(n, top=0, foot=0):
+    """A capital of the kit cut into so many bars, with its foot and its top moved."""
+    step = (fk.CAP + top - foot) // n
+    return boxes(*((50, foot + step * k, 550, fk.CAP + top if k == n - 1 else foot + step * (k + 1) - 20) for k in range(n)))
+
+
+@pytest.mark.parametrize("what,count,shape,expected", [
+    ("two parts, 45 lower", 1, lambda w: pieces(2, top=-45), None),
+    ("two parts, 46 lower", 1, lambda w: pieces(2, top=-46), "confirm"),
+    ("the foot 46 higher", 1, lambda w: pieces(2, foot=46), "confirm"),
+    ("two parts, 150 lower: no weight does that", 1, lambda w: pieces(2, top=-150), "fix"),
+    ("two parts of the same height: a bar cut through", 1, lambda w: pieces(2), None),
+    ("300 lower in one part", 1, lambda w: pieces(1, top=-300), None),
+    ("in two weights of four", 2, lambda w: pieces(2, top=-300), None),
+    ("the drawing of é", 1, lambda w: fk.letter(0xE9, w), "fix"),
+])
+def test_another_sign_in_one_style(tmp_path, what, count, shape, expected):
+    in_some(tmp_path, count, lambda w: dict(shapes={0xB0: shape(w)}))
+    assert list(said(tmp_path, "glyphs.same_sign")) == ([expected] if expected else [])
+
+
+@pytest.mark.parametrize("what,shape,expected", [("another drawing", pieces(2, top=-300), None), ("the drawing of é", fk.letter(0xE9, 400), "fix")])
+def test_two_witnesses_need_the_name_of_the_sign(tmp_path, what, shape, expected):
+    styles(tmp_path, [{}, dict(shapes={0xB0: shape}), {}], order=("Light", "Regular", "Bold"))
+    assert list(said(tmp_path, "glyphs.same_sign")) == ([expected] if expected else [])
+
+
+def test_a_pattern_may_have_more_dots(tmp_path):
+    many = {s: pieces(13 + (s == "Medium"), top=-300 * (s == "Medium")) for s in WEIGHTS}
+    fk.family(tmp_path, styles=WEIGHTS, web=False, per_style={s: dict(shapes={0xB0: d}) for s, d in many.items()})
+    assert not said(tmp_path, "glyphs.same_sign")
+
+
+@pytest.mark.parametrize("what,style,build,expected", [
+    ("a unit lower", "Regular", dict(shapes={0x29: edged(")", foot=-1, top=-1)}), None),
+    ("two units lower", "Regular", dict(shapes={0x29: edged(")", foot=-2, top=-2)}), "confirm"),
+    ("five units lower", "Regular", dict(shapes={0x29: edged(")", foot=-5, top=-5)}), "fix"),
+    ("shorter at the top", "Regular", dict(shapes={0xBB: edged("»", top=-6)}), "fix"),
+    ("three units wider", "Regular", dict(shapes={0x29: edged(")", right=3)}), None),
+    ("four units wider", "Regular", dict(shapes={0x29: edged(")", right=4)}), "confirm"),
+    ("eight wider in an italic", "Italic", dict(shapes={0x29: edged(")", right=8, lean=30)}, mutate=values("post", italicAngle=-3)), None),
+    ("nine wider in an italic", "Italic", dict(shapes={0x29: edged(")", right=9, lean=30)}, mutate=values("post", italicAngle=-3)), "confirm"),
+    ("quotes that are turned, not mirrored", "Regular", dict(shapes={0x201D: edged("”", foot=-30, top=-30)}), None),
+])
+def test_the_second_sign_of_a_pair(tmp_path, what, style, build, expected):
+    one(tmp_path, f"TestSans-{style}.ttf", style=style, **build)
+    assert list(said(tmp_path, "glyphs.brackets")) == ([expected] if expected else [])
+
+
+@pytest.mark.parametrize("what,widths,expected", [
+    ("a unit wider", {0xD7: 601}, None),
+    ("two units wider", {0xD7: 602}, "confirm"),
+    ("three signs of twelve", dict.fromkeys(map(ord, "×÷≈"), 640), "confirm"),
+    ("four of twelve: no common width", dict.fromkeys(map(ord, "×÷≈¬"), 640), None),
+])
+def test_the_width_of_the_signs(tmp_path, what, widths, expected):
+    one(tmp_path, chars=[c for c in SIGNS if c != 0xB1], widths=widths)
+    assert list(said(tmp_path, "glyphs.sign_widths")) == ([expected] if expected else [])
+
+
+def test_four_signs_have_no_common_width(tmp_path):
+    one(tmp_path, chars=[c for c in W if chr(c) not in "±×÷¬"], widths={0x3D: 640})  # + = < >
+    result = inspect(tmp_path, only=["glyphs.sign_widths"])
+    assert not result["issues"] and not any(c["files_checked"] for c in result["checks"])
+
+
+@pytest.mark.parametrize("count,expected", [(1, "fix"), (2, None)])
+def test_a_sign_with_its_own_width_in_a_family(tmp_path, count, expected):
+    in_some(tmp_path, count, lambda w: dict(widths={0xD7: 612}), chars=SIGNS)
+    assert list(said(tmp_path, "glyphs.sign_widths")) == ([expected] if expected else [])
+
+
+@pytest.mark.parametrize("what,shapes,expected", [
+    ("four units", {0x6E: edged("n", foot=4)}, None),
+    ("five units", {0x6E: edged("n", foot=5)}, "confirm"),
+    ("two letters", {ord(c): edged(c, foot=8) for c in "nm"}, "confirm"),
+    ("three letters: a habit", {ord(c): edged(c, foot=8) for c in "nmr"}, None),
+    ("41 units: another form", {0x6E: edged("n", foot=41)}, None),
+])
+def test_the_line_of_one_font(tmp_path, what, shapes, expected):
+    one(tmp_path, shapes=shapes)
+    assert list(said(tmp_path, "outline.zones")) == ([expected] if expected else [])
+
+
+@pytest.mark.parametrize("what,count,units,expected", [
+    ("two units in one weight", 1, 2, None), ("three", 1, 3, "confirm"), ("five", 1, 5, "fix"), ("eight in two weights", 2, 8, None),
+])
+def test_the_line_of_a_family(tmp_path, what, count, units, expected):
+    in_some(tmp_path, count, lambda w: dict(shapes={0x6E: edged("n", foot=units, weight=w)}))
+    assert list(said(tmp_path, "outline.zones")) == ([expected] if expected else [])
+
+
+def level(rise):
+    """A long bar whose upper edge climbs by so much."""
+    def draw(pen):
+        pen.moveTo((50, 200))
+        pen.lineTo((50, 280))
+        pen.lineTo((450, 280 + rise))
+        pen.lineTo((450, 200))
+        pen.closePath()
+    return draw
+
+
+@pytest.mark.parametrize("what,style,shapes,expected", [
+    ("a stem three units off", "Regular", {0x48: edged("H", lean=3)}, "confirm"),
+    ("four units: it leans", "Regular", {0x48: edged("H", lean=4)}, None),
+    ("a short stem", "Regular", {0x48: edged("H", top=-560, lean=2)}, None),
+    ("a bar two units off", "Regular", {0x2D: level(2)}, "confirm"),
+    ("a bar in an italic", "Italic", {0x2D: level(2)}, "confirm"),
+    ("a stem in an italic", "Italic", {0x48: edged("H", lean=2)}, None),
+    ("a tenth of the font", "Regular", {ord(c): edged(c, lean=2) for c in "ABCDEFGHIJKLMNOPQRSTUVW"}, None),
+])
+def test_what_misses_the_straight(tmp_path, what, style, shapes, expected):
+    one(tmp_path, f"TestSans-{style}.ttf", style=style, shapes=shapes, mutate=values("post", italicAngle=-3) if style == "Italic" else None)
+    assert list(said(tmp_path, "outline.near_straight")) == ([expected] if expected else [])
+
+
+@pytest.mark.parametrize("what,build,expected", [
+    # the same outline
+    ("А a unit wider than A", dict(widths={0x410: 601}), None),
+    ("two units", dict(widths={0x410: 602}), "confirm"),
+    ("ten units", dict(widths={0x410: 610}), "fix"),
+    ("six of eighteen: two alphabets", dict(widths=dict.fromkeys(map(ord, "АВЕКМН"), 610)), None),
+    # a slightly different one
+    ("an edge 25 aside", dict(shapes={0x410: edged("А", right=25)}), "fix"),
+    ("an edge 26 aside: another letterform", dict(shapes={0x410: edged("А", right=26)}), None),
+    ("К has arms of its own", dict(shapes={0x41A: edged("К", right=20)}), None),
+    ("seven pairs say nothing", dict(chars=W + [ord(c) for c in "АВЕКМНО"], widths={0x410: 620}), None),
+])
+def test_letters_of_two_scripts(tmp_path, what, build, expected):
+    one(tmp_path, **{"chars": W + CYR, **build})
+    assert list(said(tmp_path, "glyphs.script_twins")) == ([expected] if expected else [])
+
+
+@pytest.mark.parametrize("what,count,change,expected", [
+    ("drawn differently in one weight", 1, lambda w: dict(shapes={0x410: edged("А", right=20, weight=w)}), "fix"),
+    ("in two of four", 2, lambda w: dict(shapes={0x410: edged("А", right=20, weight=w)}), None),
+    ("the same outline is never meant to stand apart", 2, lambda w: dict(widths={0x410: 620}), "fix"),
+])
+def test_letters_of_two_scripts_in_a_family(tmp_path, what, count, change, expected):
+    in_some(tmp_path, count, change, chars=W + CYR)
+    assert list(said(tmp_path, "glyphs.script_twins")) == ([expected] if expected else [])
+
+
+ACUTE = dict(chars=W + [0x301], widths={0x301: 0}, shapes={0x301: boxes((228, fk.XH + 20, 272, fk.XH + 80))})  # as in the ready letters
+
+
+@pytest.mark.parametrize("what,at,expected", [
+    ("15 from its place in é", (265, fk.XH), None), ("16", (266, fk.XH), "confirm"), ("40", (250, fk.XH + 40), "fix"),
+])
+def test_an_anchor_against_the_ready_letter(tmp_path, what, at, expected):
+    one(tmp_path, fea=anchored(e=at), **ACUTE)
+    assert list(said(tmp_path, "layout.anchors")) == ([expected] if expected else [])
+
+
+def test_anchors_that_all_disagree_with_the_ready_letters(tmp_path):
+    """Four letters of nine: the ready letters are drawn by another rule, nobody knows which one is right."""
+    one(tmp_path, fea=anchored(**{c: (300, fk.XH) for c in "aeou"}), **ACUTE)
+    assert not said(tmp_path, "layout.anchors")
+
+
+@pytest.mark.parametrize("what,count,at,expected", [
+    ("25 aside in one weight", 1, (275, fk.XH), None), ("26", 1, (276, fk.XH), "confirm"), ("40", 1, (250, fk.XH + 40), "fix"), ("60 in two weights", 2, (310, fk.XH), None),
+])
+def test_an_anchor_against_the_family(tmp_path, what, count, at, expected):
+    # a mark as wide as the letter: nothing to compare with in the ready letters
+    in_some(tmp_path, count, lambda w: dict(fea=anchored(e=at)), chars=W + [0x301], widths={0x301: 0}, fea=anchored())
+    assert list(said(tmp_path, "layout.anchors")) == ([expected] if expected else [])
+
+
+def test_anchors_that_all_move_with_the_weight(tmp_path):
+    up = lambda n: dict(fea=anchored(**{c: (250, fk.XH + n) for c in "aeiou"}, **{c: (300, fk.CAP + n) for c in "AEIOU"}))
+    styles(tmp_path, [up(0), up(0), up(0), up(60)], order=WEIGHTS, chars=W + [0x301], widths={0x301: 0})
+    assert not said(tmp_path, "layout.anchors")
 
 
 # ------------------------------------------------------------------ tracks

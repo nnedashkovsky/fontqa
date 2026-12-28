@@ -123,6 +123,31 @@ def test_not_exported_glyphs_are_drawn_into_the_others(tmp_path):
     assert f["CFF "].cff.topDictIndex[0].CharStrings["uni0042"].calcBounds(None) == (50, 0, 550, 700)
 
 
+def test_what_is_not_like_the_others_is_seen_in_a_source(tmp_path):
+    """The places are read from the compiled scratch font, so components, anchors and the units of the em work as in a built font."""
+    def slips(gs):
+        base, (acute, _) = gs["uni00E9"]["components"]
+        gs["uni00E9"]["components"] = [base, (acute, {"xOffset": 360, "yOffset": -200})]
+        gs["uni0029"]["contours"] = [uk.rect(50, -6, 550, fk.CAP - 6)]
+        gs["uni00D7"]["width"] = fk.WIDTH + 12
+        gs["uni006E"]["contours"] = [uk.rect(50, 8, 550, fk.XH)]
+        gs["uni0048"]["contours"] = [[(50, 0, "line"), (550, 0, "line"), (550, fk.CAP, "line"), (52, fk.CAP, "line")]]
+        gs["uni0061"]["anchors"] = [("top", 345, fk.XH)]
+    path = uk.ufo(str(tmp_path / "A.ufo"), change=slips)
+    ids = ["glyphs.accents", "glyphs.brackets", "glyphs.sign_widths", "outline.zones", "outline.near_straight", "layout.anchors"]
+    said = {i["check"]: i for i in run(inventory.collect([path]), only=ids)["issues"]}
+    assert set(said) == set(ids) - {"layout.anchors"}  # six ready letters with an acute: too few to say how the anchors should lie
+    # the other masters can
+    shutil.rmtree(path)
+    for style, change in (("Light", None), ("Regular", None), ("Medium", slips), ("Bold", None)):
+        uk.ufo(str(tmp_path / f"Acme-{style}.ufo"), style, change=change, info={"openTypeOS2WeightClass": fk.WEIGHTS[style]})
+    result = run(inventory.collect([str(tmp_path)]), only=ids)
+    said = {i["check"]: (i["files"], i["glyphs"]) for i in result["issues"]}
+    assert set(said) == set(ids) and all(files == [f"{tmp_path.name}/Acme-Medium.ufo"] for files, _ in said.values())
+    assert said["glyphs.accents"][1] == ["uni00E9 (U+00E9 é): 60 to the right of its place in the other styles"]
+    assert said["layout.anchors"][1] == ["uni0061 (U+0061 a): the accent lands 45 to the right of its place in the other styles"]
+
+
 def test_a_fault_of_a_base_is_told_once(tmp_path):
     """The scratch font has components drawn out: an outline finding in 'a' must not come back with every accented a."""
     def doubled(gs):

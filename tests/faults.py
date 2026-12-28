@@ -179,7 +179,7 @@ def kink(F):
     return F.change("s", turn)
 
 
-@fault(DRAWING, "a stem of H leans by 2 units", missed="lines a hair off the vertical are not checked yet")
+@fault(DRAWING, "a stem of H leans by 2 units", "outline.near_straight")
 def almost_straight(F):
     def lean(cs):
         x0, top = left(cs), max(p[1] for c in cs for p in c)
@@ -212,7 +212,7 @@ def tilted_extreme(F):
     return F.change("O", tilt)
 
 
-@fault(DRAWING, "o is 12 units lower than e and c", missed="heights of related letters are not compared yet")
+@fault(DRAWING, "o is 12 units lower than e and c", "outline.zones")
 def no_overshoot(F):
     def flatten(cs):
         low, high = min(p[1] for c in cs for p in c), max(p[1] for c in cs for p in c)
@@ -220,12 +220,12 @@ def no_overshoot(F):
     return F.change("o", flatten)
 
 
-@fault(DRAWING, "ё has one dot", missed="the parts of accents are not counted yet")
+@fault(DRAWING, "ё has one dot", "glyphs.accents")
 def dot_lost(F):
     return F.change("ё", lambda cs: bottom_first(cs)[:-1])
 
 
-@fault(DRAWING, "the accent of é is 60 units off to the side", missed="the places of accents are not compared yet")
+@fault(DRAWING, "the accent of é is 60 units off to the side", "glyphs.accents")
 def accent_aside(F):
     def shift(cs):
         cs = bottom_first(cs)
@@ -317,12 +317,12 @@ def zero_segment(F):
     return F.change("p", add)
 
 
-@fault(DRAWING, "Cyrillic А is a little narrower than Latin A", missed="letters that look the same in two scripts are not compared yet")
+@fault(DRAWING, "Cyrillic А is a little narrower than Latin A", "glyphs.script_twins")
 def lookalike(F):
     return F.change("А", lambda cs: [[(round(x * .98), y, on) for x, y, on in c] for c in cs], width=-12)
 
 
-@fault(DRAWING, "( and ) stand at different heights", missed="paired brackets are not compared yet")
+@fault(DRAWING, "( and ) stand at different heights", "glyphs.brackets")
 def brackets(F):
     return F.change(")", lambda cs: [shifted(c, dy=30) for c in cs])
 
@@ -331,6 +331,9 @@ def brackets(F):
 
 @fault(SPACING, "d stands 40 units too far to the right", missed="side bearings of related letters are not compared yet")
 def sidebearing(F):
+    for _, anchors in anchors_of(F, "d"):  # in a source the anchors move with the letter
+        for a in anchors:
+            a.XCoordinate += 40
     return F.change("d", lambda cs: [shifted(c, dx=40) for c in cs], width=40)
 
 
@@ -365,7 +368,7 @@ def wide_space(F):
         F.widen(name, times=3)
 
 
-@fault(SPACING, "= is 24 units wider than +", missed="the widths of arithmetic signs are not compared yet")
+@fault(SPACING, "= is 24 units wider than +", "glyphs.sign_widths")
 def sign_width(F):
     if F.f["hmtx"][F.n("=")][0] != F.f["hmtx"][F.n("+")][0]:
         raise Absent("+ and = differ in the sound font")
@@ -694,24 +697,32 @@ def units(F):
 
 def attached(F, ch):
     """[(subtable, place in its base coverage)] of a letter that takes marks."""
-    name = F.n(ch)
-    found = [(st, st.BaseCoverage.glyphs.index(name)) for st in subtables(F.f, "GPOS") if type(st).__name__ == "MarkBasePos" and name in st.BaseCoverage.glyphs]
+    found = [(st, i) for (st, i), _ in anchors_of(F, ch)]
     if not found:
         raise Absent(f"{ch} has no anchors")
     return found
 
 
-@fault(MARKS, "the anchor of e is 150 units too high: the mark flies off", missed="anchors are not held against the accented letters yet")
+def anchors_of(F, ch):
+    """[((subtable, place in its base coverage), its anchors)]; empty when the letter takes no marks."""
+    name = F.n(ch)
+    places = [(st, st.BaseCoverage.glyphs.index(name)) for st in subtables(F.f, "GPOS") if type(st).__name__ == "MarkBasePos" and name in st.BaseCoverage.glyphs]
+    return [((st, i), list(filter(None, st.BaseArray.BaseRecord[i].BaseAnchor))) for st, i in places]
+
+
+@fault(MARKS, "the anchor of e is 150 units too high: the mark flies off", "layout.anchors")
 def anchor_high(F):
-    for st, i in attached(F, "e"):
-        for a in filter(None, st.BaseArray.BaseRecord[i].BaseAnchor):
+    attached(F, "e")
+    for _, anchors in anchors_of(F, "e"):
+        for a in anchors:
             a.YCoordinate += 150
 
 
-@fault(MARKS, "the anchor of e is 90 units off to the side", missed="anchors are not held against the accented letters yet")
+@fault(MARKS, "the anchor of e is 90 units off to the side", "layout.anchors")
 def anchor_aside(F):
-    for st, i in attached(F, "e"):
-        for a in filter(None, st.BaseArray.BaseRecord[i].BaseAnchor):
+    attached(F, "e")
+    for _, anchors in anchors_of(F, "e"):
+        for a in anchors:
             a.XCoordinate += 90
 
 

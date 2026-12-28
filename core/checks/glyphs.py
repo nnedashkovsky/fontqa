@@ -147,13 +147,24 @@ JOINING = {0x2E0F, 0x2E10, 0x2E11, *range(0x1160, 0x1200), *range(0xD7B0, 0xD7FC
 
 
 @check(id="glyphs.zero_width", category="C", scope="file", applies=sfnt,
-       title="Letters have an advance width",
-       classification="Glyphs / Widths / Letters without a width",
-       what="no letter, figure, punctuation mark or symbol that has a drawing has the advance width 0",
-       basis="The next letter is set on top of a glyph without a width. Only combining marks and joining forms have none by nature.",
-       fix="Give the listed glyphs their width again.", severity="high", symptoms=("All applications: the next letter is printed over this one",))
+       title="Letters have an advance width that fits them",
+       classification="Glyphs / Widths / No width, a runaway width",
+       what="no letter, figure, punctuation mark or symbol that has a drawing has the advance width 0, and no glyph has more than two ems of empty "
+            "space beside its drawing",
+       basis="The next letter is set on top of a glyph without a width, and far away from one whose width ran off. Only combining marks and "
+             "joining forms have none by nature.",
+       fix="Give the listed glyphs their width again.", severity="high",
+       symptoms=("All applications: the next letter is printed over this one, or a hole as wide as a word opens after it",))
 def zero_width(v):
-    w = v.widths
+    w, em = v.widths, v.facts["metrics"]["upm"] or 1000
+    gaps = {n: max(b[0], w[n] - b[2]) / em for n in v.glyph_order if w.get(n, 0) > 2 * em and (b := v.bounds(n))}
+    gaps = {n: gap for n, gap in gaps.items() if gap > 2}
+    if gaps and len(gaps) <= max(1, 0.1 * len(v.glyph_order)):  # more is how the font is meant
+        order = sorted(gaps, key=lambda n: -gaps[n])
+        yield Hit(key="widths far beyond the drawing", measured=f"up to {max(gaps.values()):.0f} ems of empty space", expected="a width that fits the drawing", names=order,
+                  glyphs=[f"{glyph_label(v, n)}: {w[n]} wide, " + (f"which is {w[n] - 0x10000} written without its sign" if w[n] > 0x7FFF else f"{gaps[n]:.0f} ems of it empty") for n in order],
+                  places=[place(n, {"adv": w[n]}, note=f"width {w[n]}") for n in order[:CANDIDATES]],
+                  summary=f"{len(order)} glyph{'s have' if len(order) != 1 else ' has'} a width far beyond the drawing: up to {max(gaps.values()):.0f} ems of empty space")
     kinds = {}
     for cp, name in sorted(v.cmap.items()):
         if not w.get(name, 1):

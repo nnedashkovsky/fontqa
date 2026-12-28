@@ -24,6 +24,7 @@ from core.inspection import run  # noqa: E402
 W = fk.western()
 ASCII = list(range(0x20, 0x7F))
 CYRILLIC = list(range(0x410, 0x450))
+RUSSIAN = sorted([*CYRILLIC, 0x401, 0x451])
 DIGITS_TF = {f"uni{c:04X}.tf": (fk.WIDTH, fk.CAP) for c in range(0x30, 0x3A)}
 TNUM = "feature tnum {\n" + "".join(f"  sub uni{c:04X} by uni{c:04X}.tf;\n" for c in range(0x30, 0x3A)) + "} tnum;\n"
 LANGS = "languagesystem DFLT dflt;\nlanguagesystem latn dflt;\n"
@@ -241,6 +242,20 @@ def kerned(*pairs):
     return LANGS + "feature kern {\n" + "".join(f"  pos {a} {b} {x};\n" for a, b, x in [*plain, *pairs]) + "} kern;\n"
 
 
+def _one_dot(pen):
+    """ë that has lost one of its dots; the kit draws an accent as one box, so the others get two."""
+    fk.box(pen, fk.XH, 50, 450)
+    fk.box(pen, 580, 190, 220, 520)
+    fk.box(pen, 580, 280, 310, 520)
+
+
+def anchored(**moved):
+    """Feature code with an anchor for every vowel: in the middle and at the top, but for those in `moved`."""
+    at = {**{c: (250, fk.XH) for c in "aeiou"}, **{c: (300, fk.CAP) for c in "AEIOU"}, **moved}
+    return (LANGS + "markClass uni0301 <anchor 250 500> @top;\nfeature mark {\n"
+            + "".join(f"  pos base {fk.gname(ord(c))} <anchor {x} {y}> mark @top;\n" for c, (x, y) in at.items()) + "} mark;\n")
+
+
 TV = ("uni0054", "uni0056", -90)
 ONUM = "feature onum {\n" + "".join(f"  sub uni{c:04X} by uni{c:04X}.tf;\n" for c in range(0x30, 0x39)) + "} onum;\n"
 LIGATURES = LANGS + "feature liga { sub uni0066 uni0069 by f_l; } liga;\n"
@@ -284,6 +299,15 @@ CASES = {
     "glyphs.bearings": lambda d: one(d, mutate=_moved_bearing),
     "widths.near_equal": lambda d: fk.family(d, styles=("Light", "Regular", "Bold"),
                                              per_style={"Light": {"widths": {0x41: 601}}}),
+    # one is not like the others
+    "glyphs.accents": lambda d: one(d, shapes={0xEB: _one_dot}),
+    "glyphs.brackets": lambda d: one(d, shapes={0x29: lambda pen: fk.box(pen, fk.CAP + 20, bottom=20)}),
+    "glyphs.sign_widths": lambda d: one(d, chars=sorted({*W, *map(ord, "−≠≤≥≈")}), widths={0x3D: 624}),
+    "glyphs.script_twins": lambda d: one(d, chars=W + CYRILLIC, widths={0x410: 620}),
+    "glyphs.same_sign": lambda d: fk.family(d, styles=THREE, web=False, per_style={"Bold": {"shapes": {0xB0: fk.letter(0xE9, 700)}}}),
+    "outline.zones": lambda d: fk.family(d, styles=THREE, web=False, per_style={"Bold": {"shapes": {0x6E: lambda pen: fk.box(pen, fk.XH, bottom=8)}}}),
+    "outline.near_straight": lambda d: one(d, shapes={0x48: lambda pen: fk.box(pen, fk.CAP, lean=2)}),
+    "layout.anchors": lambda d: fk.family(d, styles=THREE, web=False, chars=W + [0x301], widths={0x301: 0}, fea=anchored(), per_style={"Medium": {"fea": anchored(e=(250, 650))}}),
     # outlines
     "outline.extrema": lambda d: one(d, shapes={0x4F: _quad_bulge}),
     "outline.direction": lambda d: one(d, shapes={0x4F: _counterclockwise}),
@@ -407,7 +431,7 @@ def test_check_fires(check_id, tmp_path):
 def clean(tmp_path_factory):
     folder = tmp_path_factory.mktemp("clean")
     fk.family(folder, styles=THREE, fea=kerned(TV), mutate=add_legacy_kern)  # TrueType, Desktop + Web, three styles to compare
-    fk.family(folder, name="Test Serif", ext=".otf")    # CFF
+    fk.family(folder, name="Test Serif", ext=".otf", chars=W + RUSSIAN)  # CFF, with letters two scripts share
     features_font(folder)                               # features, marks, kerning
     fk.build(os.path.join(folder, "Web", "TestFeat-Regular.woff2"), family="Test Feat", chars=W + [0x301],
              widths={0x301: 0}, extra_glyphs=DIGITS_TF, fea=FEA_CLEAN, mutate=add_legacy_kern,
@@ -522,8 +546,8 @@ def test_partial_run_is_marked_everywhere(tmp_path):
     fk.family(tmp_path)
     paths = inventory.collect([str(tmp_path)])
     result = run(paths, preset="differences", ots={rel: "ok" for _, rel in paths})
-    assert result["scope"]["run"] == 10 and result["scope"]["partial"]
-    assert f"Partial run: 10 of {len(load_all())} checks" in render(result)
+    assert result["scope"]["run"] == 16 and result["scope"]["partial"]
+    assert f"Partial run: 16 of {len(load_all())} checks" in render(result)
     assert render_xlsx(result)[:2] == b"PK"
 
 

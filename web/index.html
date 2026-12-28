@@ -105,9 +105,10 @@
       <button type="button" data-view="glyphs" aria-pressed="false">Glyphs</button>
       <button type="button" data-view="features" aria-pressed="false">Features</button>
       <button type="button" data-view="kerning" aria-pressed="false">Kerning</button>
+      <button type="button" data-view="family" aria-pressed="false" id="nav-family">Family</button>
       <button type="button" data-view="variable" aria-pressed="false" id="nav-variable">Variable</button>
     </div>
-    <div class="card tp-ctl">
+    <div class="card tp-ctl" id="tp-ctl">
       <label class="tp-pick" id="tp-pick">Style <select id="tp-style"></select></label>
       <div class="tp-axes" id="tp-axes" hidden></div>
       <div class="tp-line" id="tp-line">
@@ -129,6 +130,13 @@
     </div>
     <div id="bv-features" hidden><div class="ft-tags" id="ft-tags"></div><div id="ft-body"></div></div>
     <div id="bv-kerning" hidden><label class="kr-only"><input type="checkbox" id="kr-only" checked> Only kerned pairs</label><div id="kr-body"></div></div>
+    <div id="bv-family" hidden>
+      <form id="fm-find" class="gl-find"><select id="fm-fam" aria-label="Family" hidden></select>
+        <input id="fm-q" type="search" aria-label="A glyph or a pair in all styles" placeholder="A glyph or a pair in all styles: Ж, To, U+0416, /name" autocomplete="off"><button class="btn">Show</button>
+        <span id="fm-say" class="muted" role="status"></span></form>
+      <div id="fm-one"></div>
+      <div id="fm-body"></div>
+    </div>
     <div id="bv-variable" hidden><label class="tp-pick" id="vr-pick">Laid over <select id="vr-static"></select></label><div id="vr-body"></div></div>
   </section>
   <section id="changes" role="tabpanel" aria-labelledby="tab-changes" hidden>

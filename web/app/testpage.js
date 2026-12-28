@@ -2,6 +2,7 @@
 
 import { $, esc } from "./base.js";
 import { ask, bench, current, glyphNames, indexOf, nameOf, rowOf, styleRows } from "./bench.js";
+import { drawFamily, families, resetFamily } from "./family.js";
 import { drawFeatures, pickFeature } from "./features.js";
 import { drawGlyphs } from "./glyphs.js";
 import { drawKerning } from "./kerning.js";
@@ -9,7 +10,7 @@ import { drawProof, setupProof } from "./proof.js";
 import { showTab } from "./report.js";
 import { drawVariable, resetVariable } from "./variable.js";
 
-const VIEWS = { text: drawProof, glyphs: drawGlyphs, features: drawFeatures, kerning: drawKerning, variable: drawVariable };
+const VIEWS = { text: drawProof, glyphs: drawGlyphs, features: drawFeatures, kerning: drawKerning, family: drawFamily, variable: drawVariable };
 const OWN_TEXT = "Hamburgefonstiv AVATAR Toffee fi fl 1/2 0123456789 ÀÉÎõüß ąęłż ăşţ";
 let samples = {};  // path -> texts the font can set
 
@@ -22,16 +23,18 @@ export function renderTestPage(again) {
   bench.found = null;
   samples = {};
   resetVariable();
+  resetFamily();
   $("#testpage").hidden = !bench.rows.length;
   if (!bench.rows.length) return;
   $("#tp-style").innerHTML = bench.rows.map((r) => `<option value="${esc(r.f.path)}">${esc(nameOf(r))}</option>`).join("");
   $("#nav-variable").hidden = !bench.rows.some((r) => r.st.variable);
+  $("#nav-family").hidden = !families().length;
   $("#tp-sample").innerHTML = `<option value="own">Sample text…</option>`;
   setupProof();
   const same = was && bench.rows.find((r) => r.f.path === was.path);
   choose((same || bench.rows[0]).f.path);
   if (same && same.st.variable) moveTo(was.loc);
-  open(was && (was.view !== "variable" || current().st.variable) ? was.view : "text");
+  open(was && (was.view !== "variable" || current().st.variable) && (was.view !== "family" || families().length) ? was.view : "text");
   setTimeout(loadSamples, 300);  // after an automatic inspection has been asked for: the report goes first
 }
 
@@ -60,6 +63,7 @@ function open(view) {
   });
   if (view === "variable" && !current().st.variable) choose(bench.rows.find((r) => r.st.variable).f.path);
   for (const name of Object.keys(VIEWS)) $("#bv-" + name).hidden = name !== view;
+  $("#tp-ctl").hidden = view === "family";  // it shows every style, and glyphs instead of a text
   // Text shows every style at once and has axes of its own in each row
   $("#tp-pick").hidden = view === "text";
   $("#tp-axes").hidden = view === "text" || !current().st.variable;
@@ -73,7 +77,7 @@ function redraw() {
 /* the browser fills a gap with another font, which looks like a letter of this one: say so */
 async function missing() {
   $("#tp-miss").hidden = true;
-  if (bench.view === "text" || bench.view === "glyphs") return;
+  if (["text", "glyphs", "family"].includes(bench.view)) return;
   const path = bench.path, text = $("#tp-text").value, ix = await indexOf().catch(() => null);
   if (!ix || path !== bench.path) return;
   const gone = [...new Set(text)].filter((c) => c.trim() && !ix.byChar.has(c.codePointAt(0)));
@@ -127,6 +131,15 @@ export async function showOnBench({ id, check, text, file }) {
   bench.found = { id, names: glyphNames(text, await indexOf(), true) };
   open("glyphs");
 }
+/* the family view asks for its glyph in the Glyphs view; a new report changes what stands out */
+document.addEventListener("fontqa:glyphs", ({ detail: { path, id, names } }) => {
+  if (path !== bench.path) choose(path);
+  $("#gl-q").value = "";
+  $("#gl-set").value = "";
+  bench.found = { id, names };
+  open("glyphs");
+});
+document.addEventListener("fontqa:report", () => { if (bench.rows.length && bench.view === "family") drawFamily(); });
 function setText(s, lang = "") { $("#tp-text").value = s; bench.lang = lang; }
 
 /* ---------- the toolbar ---------- */

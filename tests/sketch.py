@@ -1,7 +1,7 @@
 """A family drawn by numbers: letters that look like letters, for tests where boxes are not enough.
 
-Some thirty shapes are real (H o s e m A V @ И …), accents are set over them as components, and every other character is
-a comb whose teeth spell its code, so that no two look alike. Everything follows from the thickness of the stem: any weight can
+Some forty shapes are real (H o s e m A V @ И б …), accents are set over them as components, and every other character is
+a comb whose teeth spell its code, so that no two look alike, but for the letters two scripts share (К and K). Everything follows from the thickness of the stem: any weight can
 be drawn, and two of them interpolate. The family is sound: the checks find nothing to ask about in it (test_faults.py).
 """
 
@@ -9,6 +9,7 @@ import os
 import unicodedata
 
 import fontkit as fk
+from core.kin import TWIN
 from fontkit import CAP, XH, gname
 
 STEMS = {"Light": 50, "Regular": 80, "Medium": 104, "SemiBold": 126, "Bold": 150, "Black": 190}
@@ -103,17 +104,36 @@ def letters(w):
     put("OО", big + 60, *ring(40, lo, big + 60, CAP + OVER, w, t), side=40)
     put("oо", small + 20, *ring(40, lo, small + 20, hi, w, t), side=40)
     cx, cy, end = (40 + small) / 2, XH / 2, small
-    put("cс", end, shape((cx, lo), (40, lo, 0), (40, cy), (40, hi, 0), (cx, hi), (end, hi), (end, hi - t), (cx, hi - t), (40 + w, hi - t, 0), (40 + w, cy), (40 + w, lo + t, 0), (cx, lo + t),
-                         (end, lo + t), (end, lo)), side=30)
+    def bow(right, high):
+        """c and C"""
+        a, b = (40 + right) / 2, high / 2
+        return shape((a, lo), (40, lo, 0), (40, b), (40, high + OVER, 0), (a, high + OVER), (right, high + OVER), (right, high + OVER - t), (a, high + OVER - t), (40 + w, high + OVER - t, 0), (40 + w, b),
+                     (40 + w, lo + t, 0), (a, lo + t), (right, lo + t), (right, lo))
+    put("cс", end, bow(end, XH), side=30)
+    put("CС", big + 20, bow(big + 20, CAP), side=30)
+    tongue = lambda right, high, x0, x1: bar(x0, high / 2 - half, x1, high / 2 + half)
+    put("G", big + 20, bow(big + 20, CAP), tongue(big + 20, CAP, big / 2 + 60, big + 20), side=40)
+    for sign, right, high in ("э", end, XH), ("Э", big + 20, CAP):
+        put(sign, right, *flip([bow(right, high)], x=(right + 40) / 2), tongue(right, high, 40 + w, right - w - 40), side=40)
     foot = lo + 0.8 * t
     put("eе", end, shape((cx, lo), (40, lo, 0), (40, cy), (40, hi, 0), (cx, hi), (end, hi, 0), (end, cy), (end, cy - half), (40 + w, cy - half), (40 + w, foot, 0), (cx, foot), (end - 10, foot), (end - 10, lo)),
         white(shape((40 + w, cy), (40 + w, hi - t, 0), (cx, hi - t), (end - w, hi - t, 0), (end - w, cy))), side=35)
-    put("s", 400 + 2 * g, _snake(40, 400 + 2 * g, w, t, lo, hi), side=40)
+    put("sѕ", 400 + 2 * g, _snake(40, 400 + 2 * g, w, t, lo, hi), side=40)
+    put("SЅ", 460 + 2 * g, _snake(40, 460 + 2 * g, w, t, lo, CAP + OVER), side=40)
+    put("Q", big + 60, *ring(40, lo, big + 60, CAP + OVER, w, t), tongue(big, CAP, 40 + w + 40, big + 20 - w), side=40)
+    put("З", big, *flip([bow(big, CAP)], x=(big + 40) / 2), *[bar(80, y, big - w - 40, y + 0.6 * t) for y in (0.3 * CAP, 0.55 * CAP)], side=40)
+    for sign, right, high in ("u", small, XH), ("U", big, CAP):
+        put(sign, right, shape((x0, high), (x0 + w, high), (x0 + w, w + 60), (x0 + w, lo + t, 0), (x0 + w + 40, lo + t), (right - w, lo + t), (right - w, high), (right, high), (right, lo),
+                               (x0 + w + 40, lo), (x0, lo, 0), (x0, w + 60)))
+    put("ю", x0 + w + 40 + small, bar(x0, 0, x0 + w, XH), *ring(x0 + w + 60, lo, x0 + w + 40 + small, hi, w, t), side=40)
+    put("б", small + 20, *ring(40, lo, small + 20, hi, w, t), bar(100, 640, small - 20, 640 + t), side=40)
     stem = small
     bowl = shape((cx, lo), (40, lo, 0), (40, cy), (40, hi, 0), (cx, hi), (stem - w, XH - 8), (stem - w, 740), (stem, 740), (stem, 0), (stem - w, 0), (stem - w, 8))
     hole = white(shape((stem - w, 8 + t), (cx, lo + t), (40 + w, lo + t, 0), (40 + w, cy), (40 + w, hi - t, 0), (cx, hi - t), (stem - w, XH - 8 - t)))
     put("d", stem, bowl, hole)
-    put("p", stem, *_turn([bowl, hole], stem + 40, XH), side=40)
+    put("b", stem + 30, *flip([bowl, hole], x=(stem + 40) / 2 + 15), side=40)
+    put("aа", stem, shape((cx, lo), (40, lo, 0), (40, cy), (40, hi, 0), (cx, hi), (stem - w, XH - 8), (stem - w, XH), (stem, XH), (stem, 0), (stem - w, 0), (stem - w, 8)), hole)
+    put("pр", stem, *_turn([bowl, hole], stem + 40, XH), side=40)
     put("g", stem, *flip(_turn([bowl, hole], stem + 40, XH), x=(stem + 40) / 2))
     put("n", small, shape((x0, 0), (x0, XH), (small - w - 40, XH), (small, XH, 0), (small, XH - w - 60), (small, 0), (small - w, 0), (small - w, XH - w - 60), (small - w, XH - t, 0), (small - w - 40, XH - t),
                           (x0 + w, XH - t), (x0 + w, 0)))
@@ -144,7 +164,8 @@ def letters(w):
     q = 0.72 * s
     cross_ = shape((l + 60, y - 160 + q), (c - q, y), (l + 60, y + 160 - q), (l + 60 + q, y + 160), (c, y + q), (r - 60 - q, y + 160), (r - 60, y + 160 - q), (c + q, y), (r - 60, y - 160 + q), (r - 60 - q, y - 160), (c, y - q), (l + 60 + q, y - 160))
     less = shape((l, y - s / 2), (l, y + s / 2), (r, y + 200), (r, y + 200 - s), (l + 1.8 * s, y), (r, y - 200 + s), (r, y - 200))
-    for sign, contours in {"+": [plus], "−": [across], "=": two, "×": [cross_], "÷": [across, bar(c - s / 2, y + 110, c + s / 2, y + 110 + s), bar(c - s / 2, y - 110 - s, c + s / 2, y - 110)], "<": [less], ">": flip([less], x=c),
+    for sign, contours in {"+": [plus], "−": [across], "=": two, "×": [cross_], "≠": [*two, bar(c - s / 2, y + 90 + s, c + s / 2, y + 170 + s), bar(c - s / 2, y - 170 - s, c + s / 2, y - 90 - s)],
+                           "÷": [across, bar(c - s / 2, y + 110, c + s / 2, y + 110 + s), bar(c - s / 2, y - 110 - s, c + s / 2, y - 110)], "<": [less], ">": flip([less], x=c),
                            "±": [[(x, yy + 60, on) for x, yy, on in plus], bar(l, y - 240 - s, r, y - 240)], "≤": [[(x, yy + 60, on) for x, yy, on in less], bar(l, y - 220 - s, r, y - 220)],
                            "≥": [*flip([[(x, yy + 60, on) for x, yy, on in less]], x=c), bar(l, y - 220 - s, r, y - 220)], "≈": [bar(l + 20, y - 80 - s, r, y - 80), bar(l, y + 60, r - 20, y + 60 + s)],
                            "¬": [shape((l, y), (l, y + s), (r, y + s), (r, y - 160), (r - s, y - 160), (r - s, y))]}.items():
@@ -157,7 +178,7 @@ def letters(w):
 
 def _snake(a, b, w, t, lo, hi):
     """The outline of s: two half rings. The curve at its upper left has a node on its slope, as many real ones have."""
-    cx, cy, half = (a + b) / 2, XH / 2, t / 2
+    cx, cy, half = (a + b) / 2, (lo + hi) / 2, t / 2
     r = (hi - cy) / 2
     p, q = (cx - K * (cx - a), hi, 0), (a, cy + r + K * (hi - cy - r), 0)
     node = ((p[0] + q[0]) / 2, (p[1] + q[1]) / 2)
@@ -228,6 +249,7 @@ def _parts(cp, drawn, known):
 def drawing(w, codes):
     """(widths, shapes, tops) for fontkit.build: glyphs by code point, for a stem of w units."""
     drawn, accents, known = letters(w), marks(w), set(codes)
+    drawn.update({c: drawn[twin] for c, twin in TWIN.items() if twin in drawn})
     widths, shapes, tops = {0x20: 240, 0xA0: 240, 0xAD: 300}, {}, {}
     for cp in codes:
         ch = chr(cp)
@@ -237,7 +259,7 @@ def drawing(w, codes):
             widths[cp], shapes[cp] = 0, _pen(accents[cp])
             continue
         top = XH if ch.islower() else CAP
-        advance, contours = drawn[ch] if ch in drawn else comb(cp, w, top)
+        advance, contours = drawn[ch] if ch in drawn else comb(ord(TWIN.get(ch, ch)), w, top)
         if ch.isdigit() and cp < 0x80:
             advance, contours = comb(cp * 37, w, CAP, 400 - round(1.5 * (w - 80)))
         widths[cp], shapes[cp], tops[cp] = advance, _pen(contours), top

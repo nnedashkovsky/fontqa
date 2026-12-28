@@ -96,11 +96,13 @@ DESIGNER = frozenset({
     "charset.family_same", "charset.case_pairs", "charset.store_minimum", "charset.required", "charset.nearly_complete", "charset.languages_almost", "glyphs.empty_mapped", "glyphs.notdef",
     # outlines
     "outline.extrema", "outline.zero_length", "outline.fractional", "outline.direction", "outline.overlap_leftovers", "outline.filled", "outline.stray", "outline.overlaps", "outline.other_style",
+    "outline.zones", "outline.near_straight",
     # metrics
+    "glyphs.accents", "glyphs.brackets", "glyphs.script_twins", "glyphs.sign_widths", "glyphs.same_sign",
     "glyphs.spaces", "glyphs.tabular", "glyphs.mark_widths", "glyphs.canonical_twins", "glyphs.mixed_up", "glyphs.zero_width", "widths.near_equal",
     "metrics.x_cap_height", "metrics.win_clipping", "metrics.family_vertical",
     # kerning and OpenType features
-    "layout.kern_shadowed", "layout.kern_family", "layout.unreachable", "layout.aalt", "layout.marks", "layout.features_family", "layout.alternates", "layout.ligatures",
+    "layout.kern_shadowed", "layout.kern_family", "layout.unreachable", "layout.aalt", "layout.marks", "layout.features_family", "layout.alternates", "layout.ligatures", "layout.anchors",
     # variable fonts: the drawing side
     "vf.interpolation", "vf.vs_static", "vf.frozen",
     # sources: everything there is
@@ -112,7 +114,7 @@ DESIGNER = frozenset({
 # What can be asked of a source (UFO): the drawing, the character set, spacing, kerning and features. Names, tables, installation
 # and packaging are the compiler's work, and there is nothing of them in a source yet. Overlaps belong in a source too.
 SOURCE = ("file.readable", "source.", "charset.", "glyphs.", "widths.", "outline.direction", "outline.extrema", "outline.zero_length", "outline.filled", "outline.stray", "outline.other_style",
-          "layout.kern_shadowed", "layout.kern_family", "layout.features_family", "layout.alternates", "layout.ligatures", "layout.marks", "layout.unreachable", "metrics.x_cap_height", "metrics.win_clipping", "metrics.family_vertical")
+          "outline.zones", "outline.near_straight", "layout.anchors", "layout.kern_shadowed", "layout.kern_family", "layout.features_family", "layout.alternates", "layout.ligatures", "layout.marks", "layout.unreachable", "metrics.x_cap_height", "metrics.win_clipping", "metrics.family_vertical")
 
 
 def suits(check_id, view):
@@ -125,7 +127,7 @@ def suits(check_id, view):
     if check_id == "layout.unreachable" and not features.get("own"):
         return False  # no feature code yet: every alternate would be a finding
     # features.fea did not compile: what the features do is unknown, and that finding stands for the rest
-    return not (check_id in ("layout.unreachable", "layout.marks", "layout.alternates", "layout.ligatures", "layout.features_family", "layout.kern_family") and features.get("error"))
+    return not (check_id in ("layout.unreachable", "layout.marks", "layout.anchors", "layout.alternates", "layout.ligatures", "layout.features_family", "layout.kern_family") and features.get("error"))
 
 
 # Named selections of checks: id prefixes, run inside the chosen level. `all` runs everything the level has.
@@ -133,9 +135,10 @@ PRESETS = {
     "all": {"title": "Everything", "prefixes": None,
             "about": "every check of the chosen level"},
     "differences": {"title": "Differences between styles",
-                    "prefixes": ["charset.family_same", "widths.near_equal", "outline.other_style", "layout.kern_family", "layout.features_family",
+                    "prefixes": ["charset.family_same", "widths.near_equal", "outline.other_style", "outline.zones", "glyphs.same_sign", "glyphs.accents", "glyphs.sign_widths", "glyphs.script_twins",
+                                 "layout.kern_family", "layout.features_family", "layout.anchors",
                                  "metrics.family_vertical", "names.family_consistent", "tables.family_same", "lineage.copies_agree", "vf.vs_static"],
-                    "about": "checks that compare fonts with each other: character set, widths, drawings, kerning, features, vertical metrics, "
+                    "about": "checks that compare fonts with each other: character set, widths, drawings, alignment, accents and anchors, kerning, features, vertical metrics, "
                              "family-wide names, tables, copies in App/Desktop/Web, variable against static"},
     "install": {"title": "Installs in the operating system",
                 "prefixes": ["file.", "sfnt.", "head.sane", "maxp.counts", "cmap.usable", "os2.fstype", "external.ots", "names.required", "names.postscript", "names.gdi_length", "names.mac_mirror",
@@ -235,7 +238,7 @@ def files_of(views):
 
 def load_all():
     """Import the check modules (registration happens on import)."""
-    from . import names, metrics, charset, outline, layout, external, release, variable, lineage, install, source, siblings, contours, glyphs  # noqa: F401
+    from . import names, metrics, charset, outline, layout, external, release, variable, lineage, install, source, siblings, contours, glyphs, likeness  # noqa: F401
     # registration order depends on which module was imported first (core.inspection imports
     # charset on its own); sort, so the terminal and the browser list the checks the same way
     REGISTRY.sort(key=lambda c: (c.category, c.id))

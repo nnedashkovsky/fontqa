@@ -401,13 +401,13 @@ def canonical_twins(v):
         if not _same_drawing(_drawing(v, a), _drawing(v, b)):
             reasons.append("another outline")
         if reasons:
-            names += [a, b]
+            names.append((a, b))
             if len(places) < CANDIDATES:
                 places.append(place(a, twin=b, note=", ".join(reasons)))
             differ.append(f"{glyph_label(v, a)} against {glyph_label(v, b)}: {', '.join(reasons)}")
     if differ:
         yield Hit(key="twins differ from their equivalent", measured=f"{len(differ)} characters", expected="the same drawing",
-                  glyphs=differ, names=names, places=places, summary=f"{len(differ)} characters are drawn differently from the character they normalize to")
+                  glyphs=differ, names=names, places=places, summary="1 character is drawn differently from the one it normalizes to" if len(differ) == 1 else f"{len(differ)} characters are drawn differently from the ones they normalize to")
 
 
 NEARLY = 0.01  # a set is nearly complete when at most 1 % of it is missing
