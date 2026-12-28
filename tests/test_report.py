@@ -124,6 +124,8 @@ def test_text_for_glyphs():
     ("é and è have one drawing", "é and è have one drawing"), ("и: no advance width", "и: no advance width"), ("xAvgCharWidth is 12", "xAvgCharWidth is 12"),
     ("uni0410 is empty", "uni0410 is empty"), ("zero.tf is wide", "zero.tf is wide"), ("grad: a tag", "grad: a tag"),
     ("1 glyphs have extremes", "1 glyph has extremes"), ("21 glyphs have extremes", "21 glyphs have extremes"), ("1–2 units off", "1–2 units off"),
+    ("name ID 1 has 31 characters", "Name ID 1 has 31 characters"), ("1 non-default instances use name ID 2 or 17", "1 non-default instance uses name ID 2 or 17"),
+    ("1 Western European characters missing", "1 Western European character missing"),
 ])
 def test_a_summary_is_a_sentence_and_a_letter_stays_itself(said, shown):
     from core.inspection import _sentence

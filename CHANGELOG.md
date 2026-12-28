@@ -1,10 +1,14 @@
 # Changelog
 
+## 0.18.1 — 2026-12-28
+
+- A finding about a long family name read "Name ID 1 ha 31 characters". It has its s again, and more findings about a single thing are in the singular ("1 non-default instance uses name ID 2 or 17").
+
 ## 0.18.0 — 2026-12-28
 
 One is not like the others: slips that a family gives away, because one style has them and the rest have not.
 
-**Two numbers.** Of 84 defects planted into a drawn family 76 are noticed, 67 before. In copies of families that are in use 131 of 148, 117 before. The price, on twenty families that are fine and in daily use: 17.5 lines in the median report instead of 16, and 2 Fix instead of 1.5. Every new Fix was looked at, and each is a real one: a ° with the drawing of ï in one italic, a ǯ that has only its caron, an acute accent thirteen ems wide.
+**Two numbers.** Of 84 defects planted into a drawn family 76 are noticed, 67 before. In copies of families that are in use 131 of 148, 117 before. The price, on twenty families that are fine and in daily use: 17.5 lines in the median report instead of 16, and 2 Fix instead of 1.5. Every new Fix was looked at, and each is a real one: a ° with the drawing of Ï in one italic, a ǯ that has only its caron, an acute accent thirteen ems wide.
 
 - **Family**, a new view of the Test page. A glyph or a pair in all styles side by side, with widths, side bearings and kerning. After an inspection it lists what stands out in one style: a glyph in every row, a style in every column, the odd one marked. A click on a style leaves its rows only, the arrows walk the list, and every row leads to its finding and to the glyph. Sources and the instances of a variable font can be compared as well.
 - **Eight new checks**, each with its card and with pictures of the neighbours:

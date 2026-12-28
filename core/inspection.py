@@ -347,8 +347,9 @@ def _aggregate(hits, today):
     return rows, symptoms
 
 
-ONE = re.compile(r"(?<![\d.,…–-])1 (characters? pair|advance width|glyph outline|named instance|encoded glyph|combining mark|[a-z]+?)s\b(?: (have|are|do|cannot|use|give)\b)?")
-SINGULAR = {"have": " has", "are": " is", "do": " does", "use": " uses", "give": " gives", "cannot": " cannot"}
+ONE = re.compile(r"(?<![\d.,…–-])1 (?!has\b|is\b)(characters? pair|advance width|glyph outline|named instance|non-default instance|instance coordinate|encoded glyph|first glyph"
+                 r"|combining mark|Western European character|named-instance PostScript name|[a-z]+?)s\b(?: (have|are|do|cannot|use|give|repeat)\b)?")
+SINGULAR = {"have": " has", "are": " is", "do": " does", "use": " uses", "give": " gives", "repeat": " repeats", "cannot": " cannot"}
 
 
 def _one(text):
