@@ -16,6 +16,7 @@ sys.path.insert(0, os.path.join(HERE, ".."))
 sys.path.insert(0, HERE)
 
 import fontkit as fk  # noqa: E402
+import ufokit as uk  # noqa: E402
 from core import inventory  # noqa: E402
 from core.checks import load_all  # noqa: E402
 from core.inspection import run  # noqa: E402
@@ -288,6 +289,19 @@ CASES = {
     "cmap.usable": lambda d: one(d, mutate=_no_windows_cmap),
     "sfnt.checksums": lambda d: _patch(one(d), "name", 0, b"\xff"),
     "os2.fstype": lambda d: one(d, os2={"fsType": 2}),
+    # sources
+    "source.files": lambda d: source(d, files={"glyphs/0005.glif": None, "glyphs/spare.glif": b"<glyph/>"}),
+    "source.font_info": lambda d: source(d, info={"familyName": None, "descender": 200}),
+    "source.features": lambda d: source(d, fea="feature ss01 { sub uni0041 by uni0041.ss01 } ss01;"),
+    "source.components": lambda d: source(d, change=lambda gs: gs["uni00C1"]["components"].append(("gone", {}))),
+    "source.unicodes": lambda d: source(d, change=lambda gs: gs["uni0042"]["unicodes"].append(0x41)),
+    "source.kerning": lambda d: source(d, groups={"public.kern1.O": ["uni004F"], "public.kern1.Q": ["uni004F", "uni0051"]}, kerning={"public.kern1.O": {"uni0056": -9}}),
+    "source.anchors": lambda d: source(d, change=lambda gs: gs["uni0301"].update(anchors=[("_above", 0, 700)])),
+    "source.open_contours": lambda d: source(d, change=lambda gs: gs["uni0042"].update(contours=[[(50, 0, "move"), (550, 0, "line"), (550, 700, "line")]])),
+    "source.fractional": lambda d: source(d, change=lambda gs: gs["uni0042"].update(width=600.5)),
+    "source.designspace": lambda d: uk.project(d, default=500),
+    "source.masters": lambda d: uk.project(d, bold={"change": lambda gs: gs["uni0042"]["contours"][0].insert(1, (300, 0, "line"))}),
+    "source.interpolation": lambda d: uk.project(d, **swapped_dots()),
     # release
     "release.formats": lambda d: fk.family(d, web=False),
     "release.file_names": lambda d: one(d, "Wrong Name.ttf"),
@@ -299,6 +313,17 @@ CASES = {
 
 
 # ------------------------------------------------------------------ tests
+
+def source(folder, **kw):
+    uk.ufo(os.path.join(folder, "TestSource-Regular.ufo"), **kw)
+
+
+def swapped_dots():
+    """Two dots that change places between the masters."""
+    left, right = uk.rect(50, 0, 200, 150), uk.rect(400, 0, 550, 150)
+    return dict(regular={"change": lambda gs: gs["uni0042"].update(contours=[left, right])},
+                bold={"change": lambda gs: gs["uni0042"].update(contours=[right, left])})
+
 
 def test_every_check_has_a_case():
     ids = {c.id for c in load_all()}
@@ -328,6 +353,7 @@ def clean(tmp_path_factory):
              widths={0x301: 0}, extra_glyphs=DIGITS_TF, fea=FEA_CLEAN, mutate=add_legacy_kern,
              flavor="woff2", post_names=False)
     fk.variable(folder)                                 # variable font with its statics
+    uk.project(folder)                                  # sources: a designspace with two masters
     return folder
 
 
@@ -428,7 +454,7 @@ def test_partial_run_is_marked_everywhere(tmp_path):
     paths = inventory.collect([str(tmp_path)])
     result = run(paths, preset="differences", ots={rel: "ok" for _, rel in paths})
     assert result["scope"]["run"] == 6 and result["scope"]["partial"]
-    assert "Partial run: 6 of 71 checks" in render(result)
+    assert "Partial run: 6 of 83 checks" in render(result)
     assert render_xlsx(result)[:2] == b"PK"
 
 

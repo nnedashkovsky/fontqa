@@ -2,7 +2,7 @@
 
    The page owns files, browser font loading and drawing; the worker owns Python. */
 
-import { $, state } from "./base.js";
+import { $, FONT_RE, state } from "./base.js";
 import { restoreCharsets } from "./charsets.js";
 import { call, engineReady } from "./engine.js";
 import { dropZone, fromInput, readAll } from "./files.js";
@@ -23,6 +23,9 @@ async function takeFontJson(items) {
   } catch (e) { $("#drop-fj").textContent = "font.json could not be read"; }
   return true;
 }
+// a .ufo is a registered package on a Mac with a font editor, and Safari greys it out whatever the filter says: without the
+// filter it can be picked, and comes over as a zip
+if (/Safari\//.test(navigator.userAgent) && !/Chrome|Chromium|CriOS|Edg|OPR|Firefox|FxiOS/.test(navigator.userAgent)) for (const id of ["#in-files", "#in-old-files"]) $(id).removeAttribute("accept");
 dropZone($("#drop"), async (items) => { await takeFontJson(items); await setTarget(await readAll(items)); });
 dropZone($("#drop-fj"), async (items) => { await takeFontJson(items); });
 $("#pick-files").onclick = () => $("#in-files").click();
@@ -30,7 +33,7 @@ $("#pick-dir").onclick = () => $("#in-dir").click();
 $("#in-files").onchange = async () => { const it = fromInput($("#in-files")); await takeFontJson(it); await setTarget(await readAll(it)); $("#in-files").value = ""; };
 $("#in-dir").onchange = async () => { const it = fromInput($("#in-dir")); await takeFontJson(it); await setTarget(await readAll(it)); $("#in-dir").value = ""; };
 dropZone($("#drop-ref"), async (items) => {
-  const mine = (await readAll(items)).map((f) => ({ ...f, path: "yours/" + f.path.split("/").pop(), custom: true }));
+  const mine = (await readAll(items.filter((i) => FONT_RE.test(i.path)))).map((f) => ({ ...f, path: "yours/" + f.path.split("/").pop(), custom: true }));
   await setRefs([...state.refs.filter((r) => !mine.some((m) => m.path === r.path)), ...mine]);
 }, $("#in-ref"));
 dropZone($("#drop-json"), async (items) => {

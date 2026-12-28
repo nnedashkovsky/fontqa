@@ -181,27 +181,8 @@ def var_tables(v):
        fix="Look at the listed glyphs at intermediate locations; fix contour order and start points in the source.",
        severity="low", action="confirm")
 def interpolation(v):
-    from fontTools.varLib import interpolatable
     glyphs = _interpolation_sample(v)
-    with tempfile.TemporaryDirectory() as tmp:
-        out = os.path.join(tmp, "interp.json")
-        args = [v.path, "--json", "--output", out]
-        if glyphs is not None:
-            args[1:1] = ["--glyphs", " ".join(glyphs)]
-        # with numpy installed the contour matcher returns numpy integers, which
-        # interpolatable's own json.dumps cannot write; serialise them as plain numbers
-        dumps = json.dumps
-        json.dumps = lambda obj, **kw: dumps(obj, default=lambda o: o.item() if hasattr(o, "item") else str(o), **kw)
-        try:
-            interpolatable.main(args)
-        except SystemExit:
-            pass
-        finally:
-            json.dumps = dumps
-        if not os.path.exists(out) or os.path.getsize(out) == 0:
-            return
-        with open(out, encoding="utf-8") as fh:
-            problems = json.load(fh)
+    problems = interpolation_problems([v.path], glyphs)
     if not problems:
         return
     kinds = Counter()
@@ -217,6 +198,30 @@ def interpolation(v):
               expected="none", glyphs=shown, names=sorted(problems),
               places=[place(g, note=", ".join(sorted({p["type"] for p in problems[g]})).replace("_", " ")) for g in sorted(problems)[:CANDIDATES]],
               summary=f"{len(problems)} glyphs have interpolation warnings between masters")
+
+
+def interpolation_problems(paths, glyphs=None):
+    """What varLib.interpolatable says about one variable font, or about masters given as fonts: {glyph: [problem]}."""
+    from fontTools.varLib import interpolatable
+    with tempfile.TemporaryDirectory() as tmp:
+        out = os.path.join(tmp, "interp.json")
+        args = [*paths, "--json", "--output", out]
+        if glyphs is not None:
+            args[len(paths):len(paths)] = ["--glyphs", " ".join(glyphs)]
+        # with numpy installed the contour matcher returns numpy integers, which
+        # interpolatable's own json.dumps cannot write; serialise them as plain numbers
+        dumps = json.dumps
+        json.dumps = lambda obj, **kw: dumps(obj, default=lambda o: o.item() if hasattr(o, "item") else str(o), **kw)
+        try:
+            interpolatable.main(args)
+        except SystemExit:
+            pass
+        finally:
+            json.dumps = dumps
+        if not os.path.exists(out) or os.path.getsize(out) == 0:
+            return {}
+        with open(out, encoding="utf-8") as fh:
+            return json.load(fh) or {}
 
 
 INTERPOLATION_SAMPLE = 800  # about a minute on CJK glyphs in the terminal

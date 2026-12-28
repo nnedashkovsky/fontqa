@@ -1,12 +1,30 @@
 /* Files from a drop or a file dialog, and fonts loaded into the browser.
 
    Every font is loaded with FontFace: in Chrome and Firefox that runs it through OTS, so a rejected load is a
-   real "browsers will drop this font" finding, and an accepted one gives the face to draw samples with. */
+   real "browsers will drop this font" finding, and an accepted one gives the face to draw samples with.
+
+   A source is a .ufo folder, a .designspace with its masters, or an archive of either. Its files go to the engine as
+   they are (core/sources.py); a scratch font comes back under the name of the source and is used like any font here. */
 
 import { $, FONT_RE } from "./base.js";
+import { call, engineReady } from "./engine.js";
 
 /* ---------- reading files ---------- */
-export const visible = (path) => !path.split("/").some((p) => p.startsWith(".")) && FONT_RE.test(path);
+const PART_RE = /\.ufo\/|\.(designspace|fea)$/i;       // a file of a source, wherever it lies
+const PACKED_RE = /^[^/]+\.(zip|ufoz|ufo)$/i;          // an archive given by itself; Safari hands a .ufo over as a zip called .ufo
+export const visible = (path) => !path.split("/").some((p) => p.startsWith(".") || p === "__MACOSX")
+  && (FONT_RE.test(path) || PART_RE.test(path) || PACKED_RE.test(path));
+
+/* Files of sources out, one scratch font for each source in. Everything else stays. */
+export async function prepareSources(files) {
+  const plain = (f) => FONT_RE.test(f.path) && !PART_RE.test(f.path);
+  const parts = files.filter((f) => !plain(f));
+  // feature files alone are not a source
+  if (!parts.some((f) => !/\.fea$/i.test(f.path) || /\.ufo\//i.test(f.path))) return files.filter(plain);
+  await engineReady;
+  const made = await call("sources", { files: parts.map(({ path, buf }) => ({ path, buf })) });
+  return [...files.filter(plain), ...made].sort((a, b) => (a.path < b.path ? -1 : 1));
+}
 
 export async function fromDrop(dt) {
   const entries = [...dt.items].map((i) => i.webkitGetAsEntry && i.webkitGetAsEntry()).filter(Boolean);
@@ -32,7 +50,11 @@ export const fromInput = (input) => [...input.files].map((f) => ({ file: f, path
 
 export async function readAll(items) {
   const keep = items.filter((i) => visible(i.path)).sort((a, b) => a.path.localeCompare(b.path));
-  return Promise.all(keep.map(async (i) => ({ path: i.path, buf: await i.file.arrayBuffer() })));
+  const out = [];
+  for (let i = 0; i < keep.length; i += 500) {  // a source is thousands of small files: not all of them open at once
+    out.push(...await Promise.all(keep.slice(i, i + 500).map(async (k) => ({ path: k.path, buf: await k.file.arrayBuffer() }))));
+  }
+  return out;
 }
 
 let faceSeq = 0;
@@ -44,7 +66,8 @@ export async function loadFace(f) {
     document.fonts.add(ff);
     f.face = family; f.ots = "ok";
   } catch (err) {
-    f.face = null; f.ots = String(err && err.message || err);
+    // of a scratch font the browser's opinion says nothing about the source
+    f.face = null; f.ots = f.source ? "ok" : String(err && err.message || err);
   }
   return f;
 }

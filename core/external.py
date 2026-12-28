@@ -57,6 +57,9 @@ def not_verified(level, preset, only_partial, options):
            "Rendering in applications and operating systems: names, menus and symptoms are predicted from the tables, "
            "not observed. The checklist in menus.html is for installing the fonts and looking.",
            "Conflicts with fonts already installed on a computer, and font caches."]
+    if options.get("sources"):
+        out.append("What the compiler makes of a source: names, tables, hinting, overlaps and installation are in the built font only. "
+                   "Kerning and marks were compiled here for the check; your export may order or name them otherwise.")
     if level == "designer":
         out.append("File and name tables: the Designer level runs the drawing checks only; switch to Engineer for the rest.")
     if only_partial:

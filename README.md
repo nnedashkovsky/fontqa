@@ -1,12 +1,12 @@
 # Font QA
 
-Inspection of built fonts in the browser. Drop fonts or a whole delivery folder on the page: it lists what you got, runs 71 checks and writes a report in HTML, xlsx and JSON.
+Inspection of fonts and font sources in the browser. Drop fonts, UFO sources or a whole delivery folder on the page: it lists what you got, checks it and writes a report in HTML, xlsx and JSON. Drop the previous build too, and it tells what changed. There are 83 checks: 71 for built fonts, 12 for sources only.
 
 **Fonts never leave your machine.** The checks are Python (fontTools) running inside the browser through Pyodide; nothing is uploaded.
 
 ## Use it
 
-Open the page, drop OTF / TTF / WOFF / WOFF2 files or a folder, press **Run inspection**, download the report.
+Open the page, drop OTF / TTF / WOFF / WOFF2 files, UFO sources, a folder or a .zip, press **Run inspection**, download the report.
 
 The first visit takes 10–40 s while the browser loads Python, fontTools and HarfBuzz from a CDN; after that they come from the cache.
 
@@ -35,12 +35,26 @@ Works as soon as the fonts are read, before any inspection:
 
 **Show on the test page** in a finding opens the glyphs it is about.
 
+### Font sources
+
+A UFO, the masters of a designspace, or an archive (.zip, .ufoz) with them can be dropped like a font. A source is compiled in memory into a scratch font: outlines, character map, metrics, `features.fea`, kerning, and marks from the anchors. The checks of the drawing, the character set, spacing, kerning and features then work on it, and so do the Test page and the glyph view. What only a source can tell has checks of its own (`source.*`): font info, feature code, components, anchors, kerning groups, open contours, values off the grid, and whether the masters fit together.
+
+Names, tables, hinting and installation come from your font compiler and are checked on the built font. Not supported yet: `.glyphs` files, and sliding along the axes of a designspace.
+
+### What changed
+
+The tab **Changes** compares this build with the previous one, given as fonts, as sources or as a snapshot. First comes what the change does to documents set with the old fonts: what breaks them, what moves text, what is worth knowing. Then every style in detail: glyphs with both drawings laid over each other, widths, kerning by the value a pair really gets, features, marks, names, metrics, languages; which findings are new and which are fixed; and release notes to start from.
+
+**Save snapshot of this build** writes the build as a file (`*.fontqa.json`) without its outlines, so the next one can be compared with it when these fonts are not at hand.
+
+Not compared: contextual and vertical kerning, the contexts of substitutions, hinting. Variable fonts are compared at the default and at the ends of the axes.
+
 ### Levels
 
 Choose a level before the run:
 
-- **Designer** — what concerns the drawing: character set and languages, outlines, metrics and kerning, OpenType features, family tests (27 checks).
-- **Engineer** — everything, including what concerns the file: font tables and names, validators (OTS, Font Bakery), lineages, variable-font tables, release readiness and the menu simulation (all 71 checks). The report also shows how each check measures.
+- **Designer** — what concerns the drawing: character set and languages, outlines, metrics and kerning, OpenType features, family tests, everything about sources (39 checks).
+- **Engineer** — everything, including what concerns the file: font tables and names, validators (OTS, Font Bakery), lineages, variable-font tables, release readiness and the menu simulation (all 83 checks). The report also shows how each check measures.
 
 In the terminal: `./check.sh inspect … --level designer` (the default is `engineer`). The Rules page switches between the two levels.
 
@@ -61,7 +75,7 @@ Every finding has three marks:
 
 The same finding in ten files is one row with the file list. Each row says what was measured and what was expected, the basis, the glyphs, the direction of the fix and, where known, the symptom a user will see.
 
-**Categories:** A environment and installation · C character set and glyphs · D OpenType layout · E external validators · F table values, names and consistency between lines · G variable fonts · R release readiness.
+**Categories:** A environment and installation · C character set and glyphs · D OpenType layout · E external validators · F table values, names and consistency between lines · G variable fonts · R release readiness · S font sources.
 
 ## What is checked
 
@@ -74,6 +88,8 @@ The same finding in ten files is one row with the file list. Each row says what 
 - **Release:** formats, file name = PostScript name, copyright and license, version.
 - **Variable fonts:** the default instance name, unique instance names, STAT, HVAR, master compatibility, and every named instance against the static font of the same style (widths, bounds, kerning shaped by HarfBuzz).
 - **Font lines:** copies of one style in App / Desktop / Web, TTF / WOFF / WOFF2 share the glyph set, cmap, widths, outlines, metrics and layout behaviour.
+
+- **Sources:** glyph files, font info, feature code, components, codes, kerning pairs and groups, anchors, open contours, fractional values, the designspace, compatibility and interpolation of the masters.
 
 Each check lives in `core/checks/` with its category, basis and fix next to the code.
 
@@ -101,7 +117,14 @@ The same inspection in the terminal:
 
 Flags: `--fontbakery`, `--ref <font>` (repeatable), `--checks vf.,lineage.` (only these prefixes), `--no-attachments`, `--json-only`.
 
-Compare two runs (or the browser against the terminal):
+What changed between two builds; each side is a font, a folder, a source or a snapshot:
+
+```bash
+./check.sh changes <old build> <new build> --out reports/<name>    # changes.html, changes.json, release-notes.txt
+./check.sh snapshot <build> -o build.fontqa.json                   # measure a build, to compare the next one with it
+```
+
+Compare the findings of two runs (or the browser against the terminal):
 
 ```bash
 ./check.sh compare old/issues.json new/issues.json
@@ -138,6 +161,8 @@ Test fonts are generated by code (`tests/fontkit.py`); no font files are stored.
 ## Layout
 
 - `core/` — the Python core, the same for terminal and browser: font facts, checks, inspection, reports, menu simulation.
+- `core/sources.py`, `core/checks/source.py` — reading a UFO or a designspace, the scratch font made of it, and what only a source can tell.
+- `core/snapshot.py`, `core/changes.py`, `core/changes_html.py` — a build measured, two builds compared, the page about it.
 - `core/figures.py`, `core/report_figures.py` — places on the glyph and how they are drawn. A check only names the place (`Hit.places`).
 - `web/` — the page (`index.html`, `page.css`, modules in `app/`) and the worker that runs Pyodide and HarfBuzz off the main thread.
 - `serve.py` — local server; `check.sh` — terminal entry; `build_site.py` — static build for GitHub Pages.

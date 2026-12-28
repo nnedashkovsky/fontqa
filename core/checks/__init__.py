@@ -31,6 +31,7 @@ CATEGORIES = {
     "F": "Table values and names",
     "G": "Variable fonts",
     "R": "Release readiness",
+    "S": "Font sources",
 }
 
 
@@ -72,7 +73,7 @@ class Check:
     confirm: Optional[Callable] = None  # list of FontViews that passed -> one line of what was measured (facts only)
 
     def applicable(self, view):
-        return (view.ok or self.raw) and (self.applies is None or self.applies(view))
+        return suits(self.id, view) and (view.ok or self.raw) and (self.applies is None or self.applies(view))
 
     @property
     def level(self):
@@ -95,7 +96,29 @@ DESIGNER = frozenset({
     "layout.kern_shadowed", "layout.unreachable", "layout.aalt", "layout.marks",
     # variable fonts: the drawing side
     "vf.interpolation", "vf.vs_static",
+    # sources: everything there is
+    "source.files", "source.font_info", "source.features", "source.components", "source.unicodes", "source.kerning", "source.anchors",
+    "source.open_contours", "source.fractional", "source.designspace", "source.masters", "source.interpolation",
 })
+
+
+# What can be asked of a source (UFO): the drawing, the character set, spacing, kerning and features. Names, tables, installation
+# and packaging are the compiler's work, and there is nothing of them in a source yet. Overlaps belong in a source too.
+SOURCE = ("file.readable", "source.", "charset.", "glyphs.", "widths.", "outline.direction", "outline.extrema", "outline.zero_length",
+          "layout.kern_shadowed", "layout.marks", "layout.unreachable", "metrics.x_cap_height", "metrics.win_clipping", "metrics.family_vertical")
+
+
+def suits(check_id, view):
+    """Whether a check can be asked of this file at all: some are for sources only, most are for fonts."""
+    if not view.is_source:
+        return not check_id.startswith("source.")
+    if not check_id.startswith(SOURCE):
+        return False
+    features = (view.source or {}).get("features") or {}
+    if check_id == "layout.unreachable" and not features.get("own"):
+        return False  # no feature code yet: every alternate would be a finding
+    # features.fea did not compile: what the features do is unknown, and that finding stands for the rest
+    return not (check_id in ("layout.unreachable", "layout.marks") and features.get("error"))
 
 
 # Named selections of checks: id prefixes, run inside the chosen level. `all` runs everything the level has.
@@ -121,6 +144,9 @@ PRESETS = {
     "glyphs": {"title": "Character set and glyphs", "prefixes": ["charset.", "glyphs.", "widths."],
                "about": "coverage, empty glyphs, spaces, tabular figures, widths"},
     "outlines": {"title": "Outlines", "prefixes": ["outline."], "about": "extremes, zero-length segments, coordinates"},
+    "sources": {"title": "Font sources", "prefixes": ["source."],
+                "about": "UFO and designspace: font info, features, kerning, components, anchors, open contours, coordinates off the grid, "
+                         "and whether the masters fit together"},
     "layout": {"title": "OpenType layout", "prefixes": ["layout."], "about": "scripts, kerning, alternates, marks"},
     "variable": {"title": "Variable fonts", "prefixes": ["vf."], "about": "instances, STAT, masters, against statics"},
     "lineage": {"title": "App / Desktop / Web copies", "prefixes": ["lineage."], "about": "copies of one style agree"},
@@ -165,7 +191,7 @@ def installable(v):
 
 
 def sfnt(v):
-    return v.fmt in ("OTF", "TTF", "WOFF", "WOFF2")
+    return v.fmt in ("OTF", "TTF", "WOFF", "WOFF2", "UFO")
 
 
 def delivery(views):
@@ -182,12 +208,12 @@ def static(v):
 # ------------------------------------------------------------- grouping
 
 def families(views):
-    """Groups for consistency checks: same family name, same lineage, static vs VF."""
+    """Groups for consistency checks: same family name, same lineage, static vs VF, sources apart from fonts."""
     groups = {}
     for v in views:
         if v.ok:
-            groups.setdefault((v.family, v.lineage or "", v.variable), []).append(v)
-    return [g for _, g in sorted(groups.items(), key=lambda kv: (kv[0][0], kv[0][1], kv[0][2]))]
+            groups.setdefault((v.family, v.lineage or "", v.variable, v.is_source), []).append(v)
+    return [g for _, g in sorted(groups.items(), key=lambda kv: kv[0])]
 
 
 def files_of(views):
@@ -196,7 +222,7 @@ def files_of(views):
 
 def load_all():
     """Import the check modules (registration happens on import)."""
-    from . import names, metrics, charset, outline, layout, external, release, variable, lineage, install  # noqa: F401
+    from . import names, metrics, charset, outline, layout, external, release, variable, lineage, install, source  # noqa: F401
     # registration order depends on which module was imported first (core.inspection imports
     # charset on its own); sort, so the terminal and the browser list the checks the same way
     REGISTRY.sort(key=lambda c: (c.category, c.id))

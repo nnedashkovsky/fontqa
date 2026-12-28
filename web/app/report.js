@@ -8,13 +8,14 @@ import { postTheme } from "./theme.js";
 /* ---------- report view: a tab of its own, as tall as the report ---------- */
 export function showTab(name) {
   state.tab = name;
+  $("#tab-new").hidden = name === "changes";  // it opens the report; the comparison has a file of its own
   $("#tabs").querySelectorAll("[data-tab]").forEach((b) => {
     const on = b.dataset.tab === name;
     b.classList.toggle("on", on);
     b.setAttribute("aria-selected", on);
     b.tabIndex = on ? 0 : -1;
   });
-  for (const [id, tab] of [["#report-view", "report"], ["#inventory", "inventory"], ["#testpage", "testpage"]]) {
+  for (const [id, tab] of [["#report-view", "report"], ["#inventory", "inventory"], ["#testpage", "testpage"], ["#changes", "changes"]]) {
     $(id).classList.toggle("tab-off", name !== tab);
   }
 }
@@ -23,7 +24,7 @@ export function resetReportView() {
   $("#report-view").hidden = true;
   $("#report-view").innerHTML = "";
   document.body.classList.remove("has-report");
-  for (const id of ["#report-view", "#inventory", "#testpage"]) $(id).classList.remove("tab-off");
+  for (const id of ["#report-view", "#inventory", "#testpage", "#changes"]) $(id).classList.remove("tab-off");
 }
 $("#tabs").addEventListener("click", (e) => {
   const b = e.target.closest("[data-tab]");
@@ -40,8 +41,8 @@ $("#tabs").addEventListener("keydown", (e) => {
 });
 // messages from the report: its height, and where a link inside it wants the page to scroll
 window.addEventListener("message", (e) => {
-  const f = $("#report-frame");
-  if (!f || e.source !== f.contentWindow || !e.data || typeof e.data !== "object") return;
+  const f = [$("#report-frame"), $("#changes-frame")].find((x) => x && x.contentWindow === e.source);
+  if (!f || !e.data || typeof e.data !== "object") return;
   if (e.data.fontqa === "height" && Number.isFinite(e.data.h)) f.style.height = Math.max(420, Math.ceil(e.data.h) + 2) + "px";
   if (e.data.fontqa === "show" && Number.isFinite(e.data.top) && Number.isFinite(e.data.bottom)) {  // scroll only as far as needed
     const at = f.getBoundingClientRect().top, top = at + e.data.top - 60, bottom = at + e.data.bottom + 60;

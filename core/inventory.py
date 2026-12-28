@@ -18,7 +18,7 @@ from collections import Counter, defaultdict
 
 import fontTools
 
-from . import VERSION
+from . import VERSION, sources
 from .facts import FONT_EXTENSIONS, file_facts
 
 LINEAGES = {"app": "App", "desktop": "Desktop", "web": "Web"}
@@ -27,12 +27,15 @@ LINEAGES = {"app": "App", "desktop": "Desktop", "web": "Web"}
 def facts_rev():
     """A fingerprint of the code that reads fonts into facts.
 
-    The browser caches facts per font; keyed by this, a change to facts.py makes
+    The browser caches facts per font; keyed by this, a change to them makes
     every cached entry stale by itself, whether or not the version was bumped.
     """
     here = os.path.dirname(os.path.abspath(__file__))
-    with open(os.path.join(here, "facts.py"), "rb") as fh:
-        return hashlib.sha256(fh.read()).hexdigest()[:12]
+    digest = hashlib.sha256()
+    for fn in ("facts.py", "sources.py"):
+        with open(os.path.join(here, fn), "rb") as fh:
+            digest.update(fh.read())
+    return digest.hexdigest()[:12]
 
 
 def environment():
@@ -46,21 +49,41 @@ def environment():
     }
 
 
-def collect(inputs):
-    """(abs path, relpath) for every font under the given files and folders."""
-    found = []
+def collect(inputs, progress=None):
+    """(abs path, relpath) for every font and source under the given files and folders.
+
+    A .ufo folder, a .designspace with its masters, or an archive of either is compiled into scratch fonts
+    (core/sources.py): the absolute path is then that of the scratch file, the relative one that of the source.
+    Archives are opened when they are given themselves, not when a folder happens to hold one.
+    """
+    found, ufos, spaces, broken = [], [], [], []
+
+    def take(path, rel):
+        name = os.path.basename(path)
+        if os.path.isdir(path):
+            if sources.is_ufo(name):
+                ufos.append((path, rel))
+                return
+            for fn in sorted(os.listdir(path)):
+                if not fn.startswith("."):
+                    take(os.path.join(path, fn), f"{rel}/{fn}")
+        elif name.lower().endswith(FONT_EXTENSIONS):
+            found.append((path, rel))
+        elif name.lower().endswith(".designspace"):
+            spaces.append((path, rel))
+
     for item in inputs:
         item = os.path.abspath(item)
-        if os.path.isdir(item):
-            base = os.path.dirname(item)
-            for root, dirs, files in os.walk(item):
-                dirs[:] = sorted(d for d in dirs if not d.startswith("."))
-                for fn in sorted(files):
-                    if fn.lower().endswith(FONT_EXTENSIONS) and not fn.startswith("."):
-                        p = os.path.join(root, fn)
-                        found.append((p, os.path.relpath(p, base).replace(os.sep, "/")))
-        elif item.lower().endswith(FONT_EXTENSIONS):
-            found.append((item, os.path.basename(item)))
+        if sources.is_zip(item):
+            try:
+                for path, rel in sources.unpack(item, os.path.basename(item), sources._scratch_folder()):
+                    take(path, rel)
+            except sources.SourceError as exc:
+                broken.append((os.path.basename(item), str(exc)))
+        elif os.path.exists(item):
+            take(item, os.path.basename(item))
+    if ufos or spaces or broken:
+        found += sources.prepare(ufos, spaces, broken, progress)
     return sorted(found, key=lambda t: t[1])
 
 

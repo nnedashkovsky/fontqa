@@ -5,6 +5,8 @@
     python3 -m core fontbakery <files…> [--profile universal] -o fb.json
     python3 -m core hyperglot  <files…> [--marks] -o hg.json
     python3 -m core compare a.json b.json
+    python3 -m core snapshot  <folder or files…> -o build.fontqa.json
+    python3 -m core changes   OLD NEW --out DIR      (each a folder, a font, or a snapshot)
     python3 -m core inspect <folder or files…> --out DIR [--fontbakery] [--font-json design/font.json] [--charset FILE …]
 
 Run from the repository root (the wrapper `check.sh` does that).
@@ -80,6 +82,47 @@ def _sfnt_only(paths):
     return [(p, r) for p, r in paths if r.lower().endswith((".ttf", ".otf"))]
 
 
+def _builds(args):
+    from . import changes, changes_html, snapshot
+    from .fontview import FontView
+    from .inspection import run
+    tick = lambda n, total, rel: print(f"\r{int(n) + 1}/{total} {rel[-70:]:<70}", end="", file=sys.stderr)
+
+    def side(inputs):
+        if len(inputs) == 1 and inputs[0].endswith(".json"):
+            with open(inputs[0], encoding="utf-8") as fh:
+                return {"saved": json.load(fh)}
+        paths = inventory.collect(inputs)
+        if not paths:
+            raise snapshot.SnapshotError(f"no font files found in {', '.join(inputs)}")
+        facts = inventory.facts_for(paths)
+        result = run(paths, facts=[dict(f) for f in facts], progress=tick, level=args.level, ots=ots_verdicts(paths))
+        by_rel = {f["path"]: f for f in facts}
+        return {"views": [FontView(p, by_rel[r]) for p, r in paths], "result": result}
+    try:
+        if args.cmd == "snapshot":
+            made = side(args.inputs)
+            data = snapshot.check(made["saved"]) if "saved" in made else snapshot.take(made["views"], made["result"], tick)
+            with open(args.output, "w", encoding="utf-8") as fh:
+                json.dump(data, fh, ensure_ascii=False, separators=(",", ":"))
+            print(f"\n{len(data['styles'])} styles → {args.output}")
+            return 0
+        r = changes.compare(changes.Side(**side([args.old])), changes.Side(**side([args.new])), progress=tick)
+    except (snapshot.SnapshotError, json.JSONDecodeError) as err:
+        print(f"\n{err}", file=sys.stderr)
+        return 2
+    os.makedirs(args.out, exist_ok=True)
+    _dump(r, os.path.join(args.out, "changes.json"))
+    for name, text in (("changes.html", changes_html.render(r)), ("release-notes.txt", r["notes"] + "\n")):
+        with open(os.path.join(args.out, name), "w", encoding="utf-8") as fh:
+            fh.write(text)
+    print(file=sys.stderr)
+    for w in r["warnings"]:
+        print(f"{changes.LEVELS[w['level']]}: {w['title']} ({len(w['styles'])} styles)")
+    print(f"{sum(s['changed'] for s in r['styles'])} of {len(r['styles'])} styles changed → {args.out}")
+    return 0
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="core")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -113,7 +156,19 @@ def main(argv=None):
     p.add_argument("--no-attachments", action="store_true", help="skip glyph grids, GSUB listing and proofs")
     p.add_argument("--checks", help="comma-separated check-id prefixes to run only those, e.g. vf.,lineage.")
     p.add_argument("--preset", help="a named selection of checks (see `rules --presets`), e.g. differences")
+    p = sub.add_parser("snapshot", help="measure a build and save it, to compare a later one with it")
+    p.add_argument("inputs", nargs="+")
+    p.add_argument("-o", "--output", required=True, help="file to write, by custom build.fontqa.json")
+    p.add_argument("--level", choices=("designer", "engineer"), default="engineer")
+    p = sub.add_parser("changes", help="what changed between two builds, and what it does to documents")
+    p.add_argument("old", help="folder, font or snapshot of the old build")
+    p.add_argument("new", help="folder, font or snapshot of the new build")
+    p.add_argument("--out", required=True, help="folder for changes.html, changes.json, release-notes.txt")
+    p.add_argument("--level", choices=("designer", "engineer"), default="engineer")
     args = ap.parse_args(argv)
+
+    if args.cmd in ("snapshot", "changes"):
+        return _builds(args)
 
     if args.cmd == "inspect":
         from .inspection import run

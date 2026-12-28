@@ -20,7 +20,7 @@ from . import VERSION, inventory, rules
 from . import external as ext
 from . import figures
 from . import tracks
-from .checks import CATEGORIES, REGISTRY, families, in_level, load_all, preset_prefixes
+from .checks import CATEGORIES, REGISTRY, families, in_level, load_all, preset_prefixes, suits
 from .fontview import FontView, assign_outline_keys
 
 ACTION_ORDER = {"fix": 0, "confirm": 1, "ok": 2}
@@ -69,7 +69,8 @@ def run(paths, profile="release", ots=None, fontbakery=None, font_json=None, fac
     def performed(c):
         return all(ctx.get(r) for r in c.requires)
 
-    in_context = {c.id: c.context is None or bool(c.context(views)) for c in checks}
+    # a check of fonts has no context in a set of sources, and the other way round
+    in_context = {c.id: any(suits(c.id, v) for v in views) and (c.context is None or bool(c.context(views))) for c in checks}
 
     def runs(c):
         return performed(c) and in_context[c.id]
@@ -157,12 +158,13 @@ def run(paths, profile="release", ots=None, fontbakery=None, font_json=None, fac
                 if hs is not None:
                     record(c, hs, [v.rel for v in members], [v.rel for v in members])
         elif c.scope == "package":
-            members = [v.rel for v in views if v.ok]
+            members = [v.rel for v in views if v.ok and suits(c.id, v)]
             if not runs(c):
                 for rel in members:
                     status[c.id][rel] = "n/a"
                 continue
-            fn_args = (views, ctx) if "ctx" in pyinspect.signature(c.fn).parameters else (views,)
+            pool = [v for v in views if suits(c.id, v)]
+            fn_args = (pool, ctx) if "ctx" in pyinspect.signature(c.fn).parameters else (pool,)
             hs = safe(c, c.fn, *fn_args)
             if hs is not None:
                 record(c, hs, members, members)
@@ -197,14 +199,14 @@ def run(paths, profile="release", ots=None, fontbakery=None, font_json=None, fac
         "options": {"fontbakery": bool(fontbakery), "ots": "provided" if ots else None,
                     "font_json": bool(font_json)},
         "inputs": [{"path": f["path"], "format": f.get("format"), "lineage": f.get("lineage"),
-                    "size": f["size"], "sha256": f["sha256"], "error": f.get("error")} for f in inv["files"]],
+                    "size": f["size"], "sha256": (f.get("source") or f)["sha256"], "error": f.get("error")} for f in inv["files"]],
         "inventory": inv["summary"],
         "categories": CATEGORIES,
         "checks": [_check_meta(c, status, performed(c)) for c in checks],
         "issues": issues,
         "symptoms": symptoms,
         "external": ext.detect(views),
-        "not_verified": ext.not_verified(level, preset, len(checks) < len(available), {"fontbakery": bool(fontbakery)}),
+        "not_verified": ext.not_verified(level, preset, len(checks) < len(available), {"fontbakery": bool(fontbakery), "sources": any(v.is_source for v in views)}),
         "menus": menus,
         "matrix": _matrix(checks, views, status),
         "fonts": _fonts_table(views),
@@ -391,6 +393,8 @@ FONT_FIELDS = [
     ("GSUB features", lambda f: " ".join(((f.get("layout") or {}).get("GSUB") or {}).get("features", []))),
     ("GPOS features", lambda f: " ".join(((f.get("layout") or {}).get("GPOS") or {}).get("features", []))),
 ]
+# not in a source: the compiler makes them
+MADE = {"ID 1", "ID 2", "ID 4", "fsSelection", "fsType", "Vendor", "Weight", "Width", "hhea", "typo", "win"}
 # fields that should agree within a family; a tuple, so outliers are listed in a stable order
 FAMILY_WIDE = tuple(k for k, _ in FONT_FIELDS if k in {"ID 16", "Version", "Vendor", "UPM", "hhea", "typo", "win",
                                                        "x-height", "Cap height", "Glyphs", "Characters"})
@@ -402,7 +406,7 @@ def _fonts_table(views):
         if not v.ok:
             continue
         rows[v.rel] = {"path": v.rel, "format": v.fmt, "lineage": v.lineage or "—", "family": v.family,
-                       "style": v.subfamily, "values": {k: get(v.facts) for k, get in FONT_FIELDS}, "outliers": []}
+                       "style": v.subfamily, "values": {k: "" if v.is_source and k in MADE else get(v.facts) for k, get in FONT_FIELDS}, "outliers": []}
     for group in families(views):
         if len(group) < 2:
             continue
@@ -539,6 +543,9 @@ def _verdict(result):
     scope = result["scope"]
     if scope["partial"]:
         limits.append(f"Only {scope['run']} of {scope['available']} checks were run.")
+    sources = result["inventory"]["formats"].get("UFO", 0)
+    if sources:
+        limits.append(f"{'The font sources' if sources > 1 else 'The font source'} {'were' if sources > 1 else 'was'} checked as drawn: check the built fonts too before a release.")
     if result["level"] == "designer":
         limits.append("Drawing checks only: names, menus, installation and release details were not looked at.")
     return {"state": state, "title": title, "fix": fix, "confirm": ask, "ok": n("ok", "text", "menu"),

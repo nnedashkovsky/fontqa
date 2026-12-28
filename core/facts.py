@@ -6,15 +6,19 @@ core version), compared between the browser and the terminal run, and diffed
 between two builds. So the output must be deterministic: no floats with noise,
 no object reprs, every mapping keyed by strings.
 
-Only the binary is read; the source .glyphs file is a later phase.
+A source (UFO) arrives as the scratch font core/sources.py made of it: its facts are
+read the same way, and what only the source can tell is under "source".
 """
 
 import hashlib
 import io
+import json
 from collections import Counter
 
 from fontTools import unicodedata as ucd
 from fontTools.ttLib import TTFont
+
+from . import sources
 
 FONT_EXTENSIONS = (".otf", ".ttf", ".woff", ".woff2", ".ttc", ".otc")
 
@@ -73,6 +77,10 @@ def file_facts(path, relpath, data=None):
         "sha256": hashlib.sha256(data).hexdigest(),
         "format": sniff_format(data),
     }
+    if data[:4] == sources.BROKEN:
+        out["format"] = "UFO"
+        out["error"] = sources.error_of(data)
+        return out
     if out["format"] is None:
         out["error"] = "not a font file"
         return out
@@ -82,13 +90,16 @@ def file_facts(path, relpath, data=None):
     try:
         font = TTFont(io.BytesIO(data), lazy=True)
         out.update(font_facts(font))
+        if sources.TABLE in font:
+            out["source"] = json.loads(font[sources.TABLE].data.decode("utf-8"))
+            out["format"], out["size"] = "UFO", out["source"]["size"]
     except Exception as exc:  # a broken font is a finding, not a crash
         out["error"] = f"{type(exc).__name__}: {exc}"
     return out
 
 
 def font_facts(font):
-    tables = sorted(font.reader.keys())
+    tables = sorted(t for t in font.reader.keys() if t != sources.TABLE)
     facts = {
         "tables": tables,
         "outline": ("CFF2" if "CFF2" in tables else "CFF" if "CFF " in tables

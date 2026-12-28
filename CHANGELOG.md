@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.15.0 — 2026-12-28
+
+Font sources, and what changed since the last build.
+
+- **Sources.** Drop a UFO, the masters of a designspace, or a .zip or .ufoz with them. A source is compiled in memory into a scratch font (outlines, character map, metrics, feature code, kerning, marks from the anchors), so the checks of the drawing, the Test page and the glyph view work on it as they do on a built font. Names, tables and installation are the compiler's work and are not asked of a source. The files are only read.
+- Twelve new checks for sources (83 in all, 39 at the Designer level), preset `sources`: files of the glyphs, font info, feature code that does not compile, components without a base, one character on two glyphs, kerning with glyphs that are not there, anchors that do not fit together, open contours, values off the grid, the designspace itself, masters that do not match or do not interpolate cleanly.
+- An archive is unpacked, whether it holds fonts or sources.
+- **Changes**, a new tab: this build against the previous one, given as fonts, as sources or as a snapshot.
+  - It begins with what the change does to documents set with the old fonts, in three levels (*Breaks documents*, *Moves text*, *Worth knowing*): a character, style, axis or feature that is gone, another PostScript or family name, other widths, kerning or line height, a version number that stayed the same.
+  - Style by style: glyphs added, gone, renamed, redrawn (both drawings laid over each other) and of another width; kerning by the value a pair really gets, so the same kerning in other classes is no change; substitutions, marks, names, metrics, character sets, languages, axes; the length of a sentence per language.
+  - Findings of the inspection: new, changed, left, fixed. Release notes to start from.
+- **Snapshot** (`*.fontqa.json`): a build measured and saved without its outlines. The next build can be compared with it when the old fonts are not at hand.
+- Glyphs whose bytes are the same in both TrueType builds are not drawn again: two builds of a font with 28,000 glyphs compare in 2 to 6 s instead of a minute, on the page in about 8 s.
+- Terminal: `check.sh inspect` takes sources and archives; `check.sh snapshot` and `check.sh changes` are new.
+- Not compared yet: contextual and vertical kerning, the contexts of substitutions, hinting. A variable font is compared at its default and at the ends of its axes, a very large one only at its default. Large fonts with CFF outlines are slow.
+- Tests: `tests/test_sources.py`, `tests/test_changes.py`; `tests/browser_parity.py` and `tests/page_walk.py` cover both.
+
 ## 0.14.0 — 2026-12-28
 
 A bench. The Test page no longer only draws a text; it says what the font did with it, and why.

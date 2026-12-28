@@ -14,7 +14,7 @@
 <header>
   <div>
     <h1>Font QA</h1>
-    <div class="sub">Check built fonts in your browser · nothing leaves this machine</div>
+    <div class="sub">Check fonts and font sources in your browser · nothing leaves this machine</div>
     <a class="btn rules-link" href="../rules/">Rules · what is checked and why →</a>
   </div>
   <div class="tally">
@@ -57,12 +57,12 @@
   </details>
   <div class="drop" id="drop" role="group" aria-label="Fonts to check">
     <b>Drop fonts or folders here</b>
-    <span>OTF, TTF, WOFF, WOFF2 — read in this browser, never uploaded. A dropped folder keeps its structure: App / Desktop / Web.</span>
+    <span>OTF, TTF, WOFF, WOFF2 and UFO sources, alone or with a designspace — read in this browser, never uploaded. A dropped folder keeps its structure (App / Desktop / Web); a .zip works too.</span>
     <div class="btns">
       <button class="btn" id="pick-files">Choose files</button>
       <button class="btn" id="pick-dir">Choose folder</button>
     </div>
-    <input type="file" id="in-files" aria-label="Font files" multiple accept=".otf,.ttf,.woff,.woff2,.json" hidden>
+    <input type="file" id="in-files" aria-label="Font files" multiple accept=".otf,.ttf,.woff,.woff2,.ufo,.ufoz,.zip,.designspace,.json" hidden>
     <input type="file" id="in-dir" aria-label="Folder of fonts" webkitdirectory directory multiple hidden>
   </div>
   <div class="progress" id="progress" hidden><div class="bar" role="progressbar" aria-label="Files done" aria-valuemin="0" aria-valuemax="100"><i></i></div><span></span></div>
@@ -78,6 +78,7 @@
       <button type="button" role="tab" id="tab-report" aria-controls="report-view" aria-selected="true" data-tab="report" class="on">Report</button>
       <button type="button" role="tab" id="tab-inventory" aria-controls="inventory" aria-selected="false" tabindex="-1" data-tab="inventory">Inventory</button>
       <button type="button" role="tab" id="tab-testpage" aria-controls="testpage" aria-selected="false" tabindex="-1" data-tab="testpage">Test page</button>
+      <button type="button" role="tab" id="tab-changes" aria-controls="changes" aria-selected="false" tabindex="-1" data-tab="changes">Changes</button>
     </div>
     <button class="newtab" id="tab-new" title="Open the report in its own tab">Open in new tab ↗</button>
   </div>
@@ -114,6 +115,23 @@
     <div id="bv-features" hidden><div class="ft-tags" id="ft-tags"></div><div id="ft-body"></div></div>
     <div id="bv-kerning" hidden><label class="kr-only"><input type="checkbox" id="kr-only" checked> Only kerned pairs</label><div id="kr-body"></div></div>
     <div id="bv-variable" hidden><label class="tp-pick" id="vr-pick">Laid over <select id="vr-static"></select></label><div id="vr-body"></div></div>
+  </section>
+  <section id="changes" role="tabpanel" aria-labelledby="tab-changes" hidden>
+    <div class="card">
+      <div class="drop" id="drop-old">
+        <b>Drop the previous build here</b>
+        <span>Its fonts or sources, or a snapshot saved here before (.fontqa.json). You see what changed and what the change does to documents set with the old fonts.</span>
+        <div class="btns">
+          <button class="btn" id="pick-old-files">Choose files</button>
+          <button class="btn" id="pick-old-dir">Choose folder</button>
+        </div>
+        <input type="file" id="in-old-files" aria-label="Fonts or snapshot of the previous build" multiple accept=".otf,.ttf,.woff,.woff2,.ufo,.ufoz,.zip,.designspace,.json" hidden>
+        <input type="file" id="in-old-dir" aria-label="Folder of the previous build" webkitdirectory directory multiple hidden>
+      </div>
+      <div class="ch-row"><span id="ch-state" class="muted" role="status"></span><span id="ch-dl"></span>
+        <button class="btn" id="ch-save" title="Measures this build and saves it as a file: the next build can be compared with it without these fonts">Save snapshot of this build</button></div>
+    </div>
+    <div id="ch-view"></div>
   </section>
 </main>
 

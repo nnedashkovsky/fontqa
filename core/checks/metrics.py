@@ -250,6 +250,7 @@ def use_typo(v):
        action="confirm")
 def x_cap_height(v):
     m = v.facts["metrics"]
+    where = "Font info" if v.is_source else "OS/2"
     tol = m["upm"] * 0.005
     for label, cp, field in (("x-height", 0x78, "x_height"), ("cap height", 0x48, "cap_height")):
         stated = m.get(field)
@@ -258,9 +259,9 @@ def x_cap_height(v):
             continue
         b = v.bounds(name)
         if b and abs(b[3] - stated) > tol:
-            yield Hit(places=[place(name, {"y": stated, "name": f"{label} in OS/2: {stated}"}, note=f"drawn {round(b[3])}")], names=[name],
-                      key=f"{label} ≠ drawn", measured=f"OS/2 {stated}, drawn {round(b[3])}", expected=str(round(b[3])),
-                      summary=f"OS/2 {label} {stated}, glyph {chr(cp)} reaches {round(b[3])}")
+            yield Hit(places=[place(name, {"y": stated, "name": f"{label} in {where}: {stated}"}, note=f"drawn {round(b[3])}")], names=[name],
+                      key=f"{label} ≠ drawn", measured=f"{where} {stated}, drawn {round(b[3])}", expected=str(round(b[3])),
+                      summary=f"{where} {label} {stated}, glyph {chr(cp)} reaches {round(b[3])}")
 
 
 @check(id="os2.unicode_ranges", category="F", scope="file",

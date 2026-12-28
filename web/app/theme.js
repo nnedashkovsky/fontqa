@@ -12,8 +12,9 @@ function applyTheme(t) {
   postTheme(t);
 }
 export function postTheme(t) {
-  const f = $("#report-frame");
-  if (f && f.contentWindow) f.contentWindow.postMessage({ fontqa: "theme", t: t ?? theme }, "*");
+  for (const f of [$("#report-frame"), $("#changes-frame")]) {
+    if (f && f.contentWindow) f.contentWindow.postMessage({ fontqa: "theme", t: t ?? theme }, "*");
+  }
 }
 let theme = "auto";
 try { theme = localStorage.getItem("fontqa:theme") || "auto"; } catch (e) {}

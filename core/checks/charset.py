@@ -149,8 +149,10 @@ def empty_mapped(v):
             empty.append(glyph_label(v, name))
             names.append(name)
     if empty:
+        draft = v.is_source  # a source may be on its way: an empty glyph is a question there
         yield Hit(key="encoded glyphs without outline", measured=f"{len(empty)} glyphs", expected="outlines",
-                  glyphs=empty, names=names, summary=f"{len(empty)} encoded glyphs have no outline")
+                  glyphs=empty, names=names, summary=f"{len(empty)} encoded glyphs have no outline" + (" (not drawn yet?)" if draft else ""),
+                  action="confirm" if draft else None, severity="medium" if draft else None)
 
 
 @check(id="glyphs.spaces", category="C", scope="file", applies=sfnt,

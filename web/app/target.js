@@ -1,9 +1,10 @@
 /* The set of fonts under inspection. */
 
-import { $, state } from "./base.js";
+import { $, esc, state } from "./base.js";
+import { resetChanges } from "./changes.js";
 import { renderDownloads } from "./downloads.js";
 import { call, engineReady, progress } from "./engine.js";
-import { loadFace } from "./files.js";
+import { loadFace, prepareSources } from "./files.js";
 import { runInspection } from "./inspection.js";
 import { renderInventory } from "./inventory.js";
 import { renderProbeFiles } from "./probes.js";
@@ -13,9 +14,17 @@ import { renderTestPage } from "./testpage.js";
 /* ---------- target set ---------- */
 export async function setTarget(files) {
   if (!files.length) return;
-  state.target = files;
-  for (const k of ["inventory", "shape", "hyperglot", "fontbakery"]) delete state.results[k];
   $("#inventory").innerHTML = `<p class="empty">Reading ${files.length} files…</p>`;
+  try {
+    files = await prepareSources(files);
+  } catch (err) {
+    progress(0, 0);
+    $("#inventory").innerHTML = `<p class="empty">The sources could not be read: ${esc(err.message)}</p>`;
+    return;
+  }
+  if (!files.length) { $("#inventory").innerHTML = `<p class="empty">No fonts and no sources in these files.</p>`; return; }
+  state.target = files;
+  for (const k of ["inventory", "issues", "shape", "hyperglot", "fontbakery"]) delete state.results[k];
   await Promise.all(files.map(loadFace));
   await engineReady;
   progress(0, files.length, "");
@@ -33,6 +42,7 @@ export async function setTarget(files) {
   $("#insp-result").innerHTML = "";
   $("#insp-state").textContent = "";
   resetReportView();
+  resetChanges();
   // automatic only for small deliveries and for a visitor who has chosen a level before; never Font Bakery
   if ($("#opt-auto").checked && state.levelChosen && files.length <= 40 && !state.busy && state.lv) runInspection();
 }

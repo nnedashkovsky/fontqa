@@ -20,6 +20,7 @@ sys.path[:0] = [HERE, os.path.dirname(HERE)]
 import build_site  # noqa: E402
 from browser_parity import serve  # noqa: E402
 import fontkit as fk  # noqa: E402
+import ufokit as uk  # noqa: E402
 from test_bench import ALTS, KERNING, SWAPS  # noqa: E402
 from test_checks import W, one  # noqa: E402
 from test_report import broken_font  # noqa: E402
@@ -173,6 +174,79 @@ def walk_bench(page, fonts, shot):
     return bad
 
 
+def walk_source(page, project, shot):
+    """A designspace folder, picked as a person would: findings of the source, its glyphs and its kerning on the test page."""
+    bad = []
+
+    def expect(what, value):
+        print("ok  " if value else "FAIL", what)
+        if not value:
+            bad.append(what)
+
+    page.set_viewport_size({"width": 1280, "height": 900})
+    page.evaluate("document.querySelector('#opt-auto').checked = true; document.querySelector('#report-frame')?.remove()")
+    page.set_input_files("#in-dir", project)
+    page.wait_for_selector("#report-frame", state="attached", timeout=240_000)
+    page.click("#tab-report")
+    page.wait_for_timeout(1000)
+    f = page.frame_locator("#report-frame")
+    expect("a designspace is two sources, the masters", page.evaluate("window.checker.state.target.map((f) => f.path.split('/').pop()).join()") == "TestSource-Bold.ufo,TestSource-Regular.ufo")
+    expect("the browser draws with the scratch fonts", page.evaluate("window.checker.state.target.every((f) => f.face)"))
+    issue = f.locator(".issue", has_text="cannot be interpolated").first
+    expect("the finding names the glyph that does not match", issue.count() and "uni0042" in issue.inner_text())
+    shot("source-report")
+    page.click("#tab-testpage")
+    page.click("[data-view=glyphs]")
+    page.fill("#gl-q", "ss01")
+    page.wait_for_timeout(800)
+    expect("glyphs of the source are found by name", page.locator("#gl-grid button").count() == 1)
+    page.click("[data-view=kerning]")
+    page.fill("#tp-text", "AVOVA")
+    page.wait_for_timeout(1500)
+    expect("kerning of the source is explained", "-60" in page.inner_text("#kr-body").replace("−", "-"))
+    shot("source-kerning")
+    return bad
+
+
+def walk_changes(page, old, new, shot):
+    """This build against the previous one, given as fonts and as a snapshot saved on the page."""
+    bad = []
+
+    def expect(what, value):
+        print("ok  " if value else "FAIL", what)
+        if not value:
+            bad.append(what)
+
+    page.evaluate("document.querySelector('#report-frame')?.remove()")
+    page.set_input_files("#in-files", new)
+    page.wait_for_selector("#report-frame", state="attached", timeout=240_000)
+    page.click("#tab-changes")
+    page.set_input_files("#in-old-files", old)
+    page.wait_for_selector("#changes-frame", timeout=120_000)
+    page.wait_for_timeout(800)
+    f = page.frame_locator("#changes-frame")
+    expect("a changed width moves text", f.locator(".warn-row", has_text="Advance widths changed").count() == 1)
+    expect("old and new are laid over each other", f.locator(".draw figure path").count() == 2)
+    expect("the findings of both builds stand side by side", f.locator("section", has_text="Findings of the inspection").locator("details").count() >= 1)
+    expect("the frame is as tall as the comparison", page.evaluate("document.querySelector('#changes-frame').offsetHeight") > 900)
+    shot("changes")
+    page.set_viewport_size({"width": 390, "height": 800})
+    page.wait_for_timeout(400)
+    expect("nothing sticks out on a phone", page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
+    page.set_viewport_size({"width": 1280, "height": 900})
+    with page.expect_download() as d:
+        page.click("#ch-save")
+    saved = os.path.join(os.path.dirname(new), "build.fontqa.json")
+    d.value.save_as(saved)
+    page.set_input_files("#in-old-files", saved)
+    page.wait_for_function("document.querySelector('#ch-state').innerText.startsWith('0 of 1')", timeout=120_000)
+    expect("a build does not differ from its own snapshot", page.frame_locator("#changes-frame").locator(".vt").inner_text() == "Nothing changed in the fonts")
+    page.set_input_files("#in-old-files", {"name": "other.json", "mimeType": "application/json", "buffer": b"{}"})
+    page.wait_for_function("document.querySelector('#ch-state').innerText.includes('not a build snapshot')", timeout=60_000)
+    expect("another file is refused in words", True)
+    return bad
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("browser", nargs="?", default="chromium", choices=("chromium", "webkit", "firefox"))
@@ -188,6 +262,9 @@ def main():
         bench = os.path.join(tmp, "bench")
         fonts = [one(bench, "Bench-Regular.ttf", family="Bench Sans", chars=W, extra_glyphs=ALTS, fea=KERNING + SWAPS.split("\n", 2)[2])]
         fonts += fk.variable(bench)
+        project = uk.project(os.path.join(tmp, "ufo"), bold={"change": lambda gs: gs["uni0042"]["contours"][0].insert(1, (300, 0, "line"))})
+        builds = [one(os.path.join(tmp, "old"), family="Test Sans"),
+                  one(os.path.join(tmp, "new"), family="Test Sans", widths={"uni0042": 640}, shapes={"uni0041": lambda pen: fk.box(pen, 730)})]
         server = serve(site)
         if args.shots:
             os.makedirs(args.shots, exist_ok=True)
@@ -197,6 +274,8 @@ def main():
             shot = lambda name: args.shots and page.screenshot(path=os.path.join(args.shots, f"{args.browser}-{name}.png"), full_page=name != "start")
             bad = walk(page, f"http://127.0.0.1:{server.server_address[1]}/web/", os.path.join(tmp, "Desktop", "Bad-Regular.ttf"), shot)
             bad += walk_bench(page, fonts, shot)
+            bad += walk_source(page, project, shot)
+            bad += walk_changes(page, *builds, shot)
             browser.close()
         server.shutdown()
     finally:

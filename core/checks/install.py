@@ -78,7 +78,7 @@ def _looks_like(path):
 
 
 @check(id="file.readable", category="A", scope="file", raw=True,
-       title="Every file opens as a font",
+       title="Every file opens",
        classification="Container / File / Readable",
        what="the file can be opened and its tables read",
        basis="A file that cannot be read is left out of every other check, so it must be named first.",
@@ -86,6 +86,10 @@ def _looks_like(path):
        symptoms=("Windows, macOS: the font does not install or is shown as damaged",))
 def readable(v):
     if v.ok:
+        return
+    if v.is_source:
+        why = str(v.facts.get("error") or "it cannot be read")
+        yield Hit(key="source cannot be read", measured=why[:300], expected="a complete source", summary=f"the source cannot be read: {why}")
         return
     what = _looks_like(v.path)
     reason = what or str(v.facts.get("error") or "").strip().rstrip(":") or "a table is damaged"

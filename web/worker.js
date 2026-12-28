@@ -167,6 +167,13 @@ async function runPy(code, args) {
 
 const commands = {
   async inventory({ role, files }) {
+    if (role === "previous") {  // another previous build: nothing of the last one stays
+      await runPy(`
+import json, shutil
+shutil.rmtree("/in/previous", ignore_errors=True)
+json.dumps(1)
+`);
+    }
     writeFiles(role, files);
     const shas = await Promise.all(files.map((f) => sha256(f.buf)));
     const keys = shas.map((s) => `${env.facts_rev}:${s}`);
@@ -190,6 +197,33 @@ json.dumps(inventory.build(facts, role=a["role"]), ensure_ascii=False, sort_keys
     }));
     inv.cache = { hits: Object.keys(cached).length, stored: fresh.length };
     return inv;
+  },
+
+  // sources (UFO, designspace, archives) in, one scratch font for each out: core/sources.py
+  async sources({ files }) {
+    status("reading sources");
+    await runPy(`
+import json, shutil
+shutil.rmtree("/in/intake", ignore_errors=True)
+json.dumps(1)
+`);
+    writeFiles("intake", files);
+    const made = await runPy(`
+import json, os, shutil
+from core import inventory
+top = "/in/intake"
+found = inventory.collect([os.path.join(top, n) for n in sorted(os.listdir(top))], progress=lambda n, t, p: progress_js(n, t, p))
+shutil.rmtree(top, ignore_errors=True)
+json.dumps(found)
+`);
+    const out = made.map(([full, path]) => ({ path, buf: py.FS.readFile(full).slice().buffer, source: !/\.(otf|ttf|woff2?|ttc|otc)$/i.test(path) }));
+    await runPy(`
+import json
+from core import sources
+sources.forget()
+json.dumps(1)
+`);
+    return out;
   },
 
   async shape({ role, paths }) {
@@ -265,7 +299,7 @@ json.dumps(probes.run_fontbakery([(f"/in/{a['role']}/{p}", p) for p in a["paths"
 `, { role, paths });
       }
     }
-    if ((facts || []).some((f) => f.variation)) {  // varLib.interpolatable matches contours with munkres
+    if ((facts || []).some((f) => f.variation || (f.source && f.source.designspaces.length))) {  // varLib.interpolatable matches contours with munkres
       status("preparing the variable-font checks");
       await ensurePackages(["munkres"]);
     }
@@ -364,6 +398,39 @@ from core import bench
 a = json.loads(ARGS)
 json.dumps(bench.call(a["fn"], f"/in/target/{a['path']}", a["facts"], a["args"]), ensure_ascii=False)
 `, { fn, path, facts: facts || null, args: args || {} });
+  },
+
+  // a build measured into a file, to compare a later one with it when the fonts are not kept (core/snapshot.py)
+  async snapshot({ paths, facts, issues }) {
+    return runPy(`
+import json
+from core import snapshot
+from core.fontview import FontView
+a = json.loads(ARGS)
+views = [FontView(f"/in/target/{p}", dict(f)) for p, f in zip(a["paths"], a["facts"])]
+json.dumps(snapshot.take(views, a["issues"], progress=lambda n, t, p: progress_js(n, t, p)), ensure_ascii=False)
+`, { paths, facts, issues: issues || null });
+  },
+
+  // what changed against an older build, given as fonts (written under /in/previous before) or as a snapshot
+  async changes({ previous, paths, facts, issues }) {
+    status("comparing the builds");
+    return runPy(`
+import json
+from core import changes, changes_html, snapshot
+from core.fontview import FontView
+a = json.loads(ARGS)
+def side(role, x):
+    if x.get("saved") is not None:
+        return changes.Side(saved=x["saved"])
+    return changes.Side([FontView(f"/in/{role}/{p}", dict(f)) for p, f in zip(x["paths"], x["facts"])], x["issues"])
+try:
+    r = changes.compare(side("previous", a["previous"]), side("target", a), progress=lambda n, t, p: progress_js(n, t, p))
+    out = {"result": r, "html": changes_html.render(r)}
+except snapshot.SnapshotError as err:
+    out = {"error": str(err)}
+json.dumps(out, ensure_ascii=False)
+`, { previous, paths, facts, issues: issues || null });
   },
 
   async compare({ a, b }) {

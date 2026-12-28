@@ -31,9 +31,10 @@ export function styleRows() {
       for (const x of st.files) {
         const f = byPath[x.path];
         if (!f || !f.face) continue;
-        const key = styleKey(f.path) + (st.variable ? "|vf" : "");
+        const source = x.format === "UFO";  // a source stands beside its built font, not for it
+        const key = styleKey(f.path) + (st.variable ? "|vf" : "") + (source ? "|source" : "");
         const cur = best.get(key);
-        if (!cur || rank(f) < rank(cur.f)) best.set(key, { key, fam: fam.family, st, f, facts: facts[x.path] });
+        if (!cur || rank(f) < rank(cur.f)) best.set(key, { key, source, fam: fam.family, st, f, facts: facts[x.path] });
       }
     }
   }
@@ -42,7 +43,7 @@ export function styleRows() {
     ((a.st.weight_class || 0) - (b.st.weight_class || 0)) || (a.st.italic - b.st.italic) || a.st.subfamily.localeCompare(b.st.subfamily));
 }
 export const current = () => bench.rows.find((r) => r.f.path === bench.path);
-export const nameOf = (r) => `${r.fam} ${r.st.subfamily}${r.st.variable ? " (variable)" : ""}`;
+export const nameOf = (r) => `${r.fam} ${r.st.subfamily}${r.st.variable ? " (variable)" : r.source ? " (source)" : ""}`;
 /* the row that shows a file: itself, or the copy of the same style that stands for it */
 export const rowOf = (path) => bench.rows.find((r) => r.f.path === path) ||
   bench.rows.find((r) => r.key.replace("|vf", "") === styleKey(path));

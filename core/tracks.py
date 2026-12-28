@@ -23,6 +23,7 @@ _MAP = {
     "outline.": ("text", "Outlines"),
     "metrics.": ("text", "Vertical metrics"), "metrics.x_cap_height": ("release", "Table values"),
     "lineage.": ("text", "Copies of one style"),
+    "source.": ("text", "Source"), "source.designspace": ("text", "Masters"), "source.masters": ("text", "Masters"), "source.interpolation": ("text", "Masters"),
     "vf.": ("menu", "Variable font"), "vf.interpolation": ("text", "Variable font"), "vf.vs_static": ("text", "Variable font"),
     "vf.var_tables": ("release", "Table values"),
     "names.": ("menu", "Names"), "names.version": ("release", "Names and credits"),

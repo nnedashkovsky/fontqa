@@ -52,6 +52,6 @@ export function progress(n, total, path) {
     const left = Math.round(((performance.now() - state.runStart) / 1000) * (total - n) / n);
     if (left >= 3) eta = ` · about ${left >= 90 ? Math.round(left / 60) + " min" : left + " s"} left`;
   }
-  el.querySelector("span").textContent = `${n} / ${total}${eta} · ${path || ""}`;
+  el.querySelector("span").textContent = `${Math.min(total, Math.floor(n))} / ${total}${eta} · ${path || ""}`;
   document.title = n >= total ? "Font QA" : `Font QA · ${Math.round(100 * n / total)} %`;
 }

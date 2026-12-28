@@ -101,7 +101,17 @@ class FontView:
 
     @property
     def is_sfnt(self):
-        return self.fmt in ("TTF", "OTF")
+        """Readable as it is, no web container around it: a scratch font made of a source counts."""
+        return self.fmt in ("TTF", "OTF", "UFO")
+
+    @property
+    def is_source(self):
+        return self.fmt == "UFO"
+
+    @property
+    def source(self):
+        """What core/sources.py found in the source this scratch font was made of; None for a font."""
+        return self.facts.get("source")
 
     def label(self):
         return f"{self.family} {self.subfamily}"
@@ -132,6 +142,8 @@ class FontView:
     def recording(self, name):
         """The glyph's own drawing operations (components not decomposed), recorded once."""
         def compute():
+            if name in self._memo("composites", lambda: frozenset((self.source or {}).get("composites", ()))):
+                return []  # the scratch font has its components drawn out; what is wrong with a base is told once
             pen = RecordingPen()
             self.glyph_set[name].draw(pen)
             return pen.value

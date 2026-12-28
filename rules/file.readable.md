@@ -1,6 +1,6 @@
 ---
 id: file.readable
-title: Every file opens as a font
+title: Every file opens
 summary: Every file with a font's name can be opened and its tables read.
 category: A
 level: designer
